@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
+import '../../services/firebase_email_auth_service.dart';
 import '../auth/login_screen.dart';
 
 // ============================================================
@@ -140,19 +141,19 @@ class ProfilePage extends StatelessWidget {
                         color: const Color(0xFFE50914).withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.phone, color: Color(0xFFE50914), size: 16),
+                      child: const Icon(Icons.email_outlined, color: Color(0xFFE50914), size: 16),
                     ),
                     title: Text(
-                      'Mobile Number',
+                      'CvSU Email',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: dark ? Colors.white : const Color(0xFF16181F),
                       ),
                     ),
                     subtitle: Text(
-                      currentStudent.phoneNumber.isNotEmpty
-                          ? currentStudent.phoneNumber
-                          : '+63 XXX XXX XXXX',
+                      currentStudent.email.isNotEmpty
+                          ? currentStudent.email
+                          : 'student@cvsu.edu.ph',
                       style: TextStyle(fontSize: 11.5, color: dark ? Colors.white70 : Colors.black54),
                     ),
                   ),
@@ -244,6 +245,7 @@ class ProfilePage extends StatelessWidget {
                 ),
                 trailing: const Icon(Icons.chevron_right, color: kGoogleRed),
                 onTap: () {
+                  FirebaseEmailAuthService.signOut();
                   Navigator.of(context).pushAndRemoveUntil(
                     PageRouteBuilder(
                       pageBuilder: (_, _, _) => const AuthSplashScreen(skipSplash: true),

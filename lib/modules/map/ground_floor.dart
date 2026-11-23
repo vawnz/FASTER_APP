@@ -138,8 +138,7 @@ class _GroundDoorData {
 
 // GROUND FLOOR PAINTER
 // ============================================================
-// Rendered on top of the 1:1 replica floor plan image.
-// Contains ONLY the labeling (without labeling stairs) and interactive emergency route/pin.
+
 class GroundFloorPainter extends BaseFloorPainter {
   GroundFloorPainter({
     required super.selectedLocation,
@@ -202,7 +201,6 @@ class GroundFloorPainter extends BaseFloorPainter {
     final double w = size.width;
     final double h = size.height;
 
-    // 1. Render ONLY the Room Labeling
     for (final item in _roomLabels) {
       drawText(
         canvas,
@@ -214,13 +212,13 @@ class GroundFloorPainter extends BaseFloorPainter {
       );
     }
 
-    // 2. Location Pinning function ONLY (Pathing temporarily removed per user request)
+    // 2. Location Pinning function
     if (selectedLocation != null && !isGroundOffBoundaries(selectedLocation!.dx, selectedLocation!.dy)) {
       drawPin(canvas, Offset(selectedLocation!.dx * size.width, selectedLocation!.dy * size.height));
     }
   }
 
-  // Lookup table mapping enclosed indoor rooms to their physical door & corridor waypoints
+  // Mapping
   _GroundDoorData _getGroundRoomDoor(String room, Offset targetNorm) {
     switch (room) {
       case 'FAST OFFICE':
@@ -315,7 +313,7 @@ class GroundFloorPainter extends BaseFloorPainter {
     final double w = size.width;
     final double h = size.height;
 
-    // Responders start at FAST Office on the Ground Floor
+  
     final Offset fastOfficeStart = Offset(w * 0.6600, h * 0.1400);
     final Offset fastOfficeDoor = Offset(w * 0.6318, h * 0.2200);
     final Offset target = Offset(targetNorm.dx * w, targetNorm.dy * h);

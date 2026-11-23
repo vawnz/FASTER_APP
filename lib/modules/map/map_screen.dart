@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
 import '../../widgets/resq_logo.dart';
-import '../admin/admin_heat_map_painter.dart';
-import '../admin/models/distress_signal.dart';
 import '../admin/services/distress_sync_service.dart';
 import 'campus_map_data.dart';
 import 'ground_floor.dart';
@@ -23,7 +21,7 @@ class MapHomePage extends StatefulWidget {
   State<MapHomePage> createState() => _MapHomePageState();
 }
 
-class _MapHomePageState extends State<MapHomePage> with SingleTickerProviderStateMixin {
+class _MapHomePageState extends State<MapHomePage> {
   int floor = 0;
   Offset? selectedLocation;
   String? selectedRoom;
@@ -33,38 +31,8 @@ class _MapHomePageState extends State<MapHomePage> with SingleTickerProviderStat
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  late final AnimationController _pulseController;
-  List<DistressSignal> _activeSignals = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    );
-    if (WidgetsBinding.instance.runtimeType.toString() != 'AutomatedTestWidgetsFlutterBinding') {
-      _pulseController.repeat();
-    } else {
-      _pulseController.value = 0.5;
-    }
-    _activeSignals = DistressSyncService.activeSignalsNotifier.value;
-    DistressSyncService.activeSignalsNotifier.addListener(_onSignalsUpdated);
-    DistressSyncService.initialize();
-  }
-
-  void _onSignalsUpdated() {
-    if (mounted) {
-      setState(() {
-        _activeSignals = DistressSyncService.activeSignalsNotifier.value;
-      });
-    }
-  }
-
   @override
   void dispose() {
-    _pulseController.dispose();
-    DistressSyncService.activeSignalsNotifier.removeListener(_onSignalsUpdated);
     _searchController.dispose();
     super.dispose();
   }
@@ -425,22 +393,18 @@ class _MapHomePageState extends State<MapHomePage> with SingleTickerProviderStat
                                 ),
                               ),
                               Positioned.fill(
-                                child: AnimatedBuilder(
-                                  animation: _pulseController,
-                                  builder: (context, _) {
-                                    return CustomPaint(
-                                      painter: AdminHeatMapPainter(
-                                        floor: floor,
-                                        heatPoints: computeDynamicHeatPoints(_activeSignals, floor),
-                                        distressSignals: _activeSignals,
-                                        pulseValue: _pulseController.value,
-                                        pinnedLocation: selectedLocation,
-                                        pinnedRoom: selectedRoom,
-                                        showHeatMap: true,
-                                        showBeacons: true,
-                                      ),
-                                    );
-                                  },
+                                child: CustomPaint(
+                                  painter: floor == 0
+                                      ? GroundFloorPainter(
+                                          selectedLocation: selectedLocation,
+                                          selectedRoom: selectedRoom,
+                                          showEmergencyPath: showEmergencyPath,
+                                        )
+                                      : SecondFloorPainter(
+                                          selectedLocation: selectedLocation,
+                                          selectedRoom: selectedRoom,
+                                          showEmergencyPath: showEmergencyPath,
+                                        ),
                                 ),
                               ),
                             ],

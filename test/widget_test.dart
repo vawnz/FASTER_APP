@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:faster/main.dart';
 import 'package:faster/supabase_service.dart';
+import 'package:faster/services/firebase_email_auth_service.dart';
 import 'package:faster/modules/map/campus_map_data.dart';
 
 void main() {
@@ -60,7 +61,7 @@ void main() {
     // Verify Profile page elements and Sign Out button
     expect(find.text('My Profile'), findsOneWidget);
     expect(find.text('Test A. Ccount'), findsOneWidget);
-    expect(find.text('Mobile Number'), findsOneWidget);
+    expect(find.text('CvSU Email'), findsOneWidget);
     expect(find.text('Campus'), findsOneWidget);
     // Settings tile removed in favor of direct theme switch
     expect(find.text('Settings'), findsNothing);
@@ -78,7 +79,7 @@ void main() {
     expect(find.text('Enter Student ID or Username'), findsOneWidget);
   });
 
-  testWidgets('Sign Up module verifies all required student fields, dropdown options, and phone number submission',
+  testWidgets('Sign Up module verifies all required student fields, dropdown options, and CvSU email submission',
       (WidgetTester tester) async {
     await tester.pumpWidget(const CardApp());
     await tester.pump(const Duration(milliseconds: 3000));
@@ -92,7 +93,7 @@ void main() {
 
     // Verify Sign Up page header and title
     expect(find.text('SIGN UP'), findsOneWidget);
-    expect(find.text('Create an Account'), findsOneWidget);
+    expect(find.text('Create an Account (Step 1 of 3)'), findsOneWidget);
 
     // Verify required form fields in Phase 1
     expect(find.text('Enter Student ID (e.g. 202601234)'), findsOneWidget);
@@ -165,27 +166,41 @@ void main() {
     await tester.tap(continueBtn);
     await tester.pumpAndSettle();
 
-    // Phase 2 assertions: Phone number verification
-    expect(find.text('Phone Number (Step 2 of 2)'), findsOneWidget);
-    expect(find.text('09XXXXXXXXX'), findsOneWidget);
+    // Phase 2 assertions: CvSU Email verification
+    expect(find.text('CvSU Email (Step 2 of 3)'), findsOneWidget);
 
-    final phoneField = find.widgetWithText(TextField, '09XXXXXXXXX');
-    expect(phoneField, findsOneWidget);
-    await tester.enterText(phoneField, '09123456789');
+    final emailField = find.byType(TextField);
+    expect(emailField, findsOneWidget);
+    await tester.enterText(emailField, 'juandelacruz@cvsu.edu.ph');
     await tester.pumpAndSettle();
 
-    // Complete Sign Up
-    final completeSignUpBtn = find.widgetWithText(ElevatedButton, 'COMPLETE SIGN UP');
-    expect(completeSignUpBtn, findsOneWidget);
-    await tester.tap(completeSignUpBtn);
+    // Advance to Phase 3: Waiting for Email Verification UI
+    FirebaseEmailAuthService.clearTestVerificationState();
+    final sendEmailBtn = find.widgetWithText(ElevatedButton, 'SEND VERIFICATION EMAIL');
+    expect(sendEmailBtn, findsOneWidget);
+    await tester.tap(sendEmailBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Verify Email (Step 3 of 3)'), findsOneWidget);
+    expect(find.text("Waiting for 'juandelacruz' to verify email"), findsOneWidget);
+    expect(find.text('juandelacruz@cvsu.edu.ph'), findsOneWidget);
+
+    // Simulate user clicking the Firebase verification link in their CvSU inbox
+    FirebaseEmailAuthService.markTestEmailVerified('juandelacruz@cvsu.edu.ph');
+
+    // Complete Sign Up by tapping "I'VE VERIFIED MY EMAIL"
+    final verifiedBtn = find.widgetWithText(ElevatedButton, "I'VE VERIFIED MY EMAIL");
+    expect(verifiedBtn, findsOneWidget);
+    await tester.tap(verifiedBtn);
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
 
     // Verify it proceeds to HomePage
     expect(find.byType(HomePage), findsOneWidget);
+    expect(currentStudent.email, 'juandelacruz@cvsu.edu.ph');
   });
 
-  testWidgets('Verifies no back arrow in headers, Other options for Year/Section, and Phone validation constraints',
+  testWidgets('Verifies no back arrow in headers, Other options for Year/Section, and CvSU email validation constraints',
       (WidgetTester tester) async {
     await tester.pumpWidget(const CardApp());
     await tester.pump(const Duration(milliseconds: 3000));
@@ -257,30 +272,56 @@ void main() {
     await tester.tap(continueBtn);
     await tester.pumpAndSettle();
 
-    // Phase 2: Test phone number validation constraints
-    final phoneField = find.widgetWithText(TextField, '09XXXXXXXXX');
-    final completeBtn = find.widgetWithText(ElevatedButton, 'COMPLETE SIGN UP');
+    // Phase 2: Test CvSU email validation constraints
+    FirebaseEmailAuthService.clearTestVerificationState();
+    final emailField = find.byType(TextField);
+    final sendEmailBtn = find.widgetWithText(ElevatedButton, 'SEND VERIFICATION EMAIL');
 
-    // Constraint 1: Must start with 09
-    await tester.enterText(phoneField, '08123456789');
-    await tester.tap(completeBtn);
+    // Constraint 1: Must end with @cvsu.edu.ph
+    await tester.enterText(emailField, 'maria.santos@gmail.com');
+    await tester.tap(sendEmailBtn);
     await tester.pumpAndSettle();
-    expect(find.text('Must start with 09 (Philippine mobile standard).'), findsOneWidget);
+    expect(find.text('Must end with @cvsu.edu.ph'), findsOneWidget);
 
-    // Constraint 2: Must be 11 digits only
-    await tester.enterText(phoneField, '0912345');
-    await tester.tap(completeBtn);
+    // Constraint 2: Must have a valid local part before @cvsu.edu.ph
+    await tester.enterText(emailField, '@cvsu.edu.ph');
+    await tester.tap(sendEmailBtn);
     await tester.pumpAndSettle();
-    expect(find.text('Must contain 11 digits ONLY.'), findsOneWidget);
+    expect(find.text('Enter a valid @cvsu.edu.ph email address.'), findsOneWidget);
 
-    // Valid 11-digit number starting with 09
-    await tester.enterText(phoneField, '09987654321');
-    await tester.tap(completeBtn);
+    // Constraint 3: Must not contain spaces
+    await tester.enterText(emailField, 'maria santos@cvsu.edu.ph');
+    await tester.tap(sendEmailBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Email address must not include spaces.'), findsOneWidget);
+
+    // Valid @cvsu.edu.ph email -> advances to Phase 3 (Waiting for username to verify email)
+    await tester.enterText(emailField, 'maria.santos@cvsu.edu.ph');
+    await tester.tap(sendEmailBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Verify Email (Step 3 of 3)'), findsOneWidget);
+    expect(find.text("Waiting for 'mariasantos' to verify email"), findsOneWidget);
+
+    // Phase 3: Tapping "I'VE VERIFIED MY EMAIL" before clicking the link must be rejected
+    final verifyBtn = find.widgetWithText(ElevatedButton, "I'VE VERIFIED MY EMAIL");
+    await tester.tap(verifyBtn);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Email is not verified yet. Please click the verification link in your @cvsu.edu.ph inbox, then tap again.',
+      ),
+      findsOneWidget,
+    );
+
+    // Simulate user verifying via email link and tapping "I'VE VERIFIED MY EMAIL"
+    FirebaseEmailAuthService.markTestEmailVerified('maria.santos@cvsu.edu.ph');
+    await tester.tap(verifyBtn);
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
 
     // Verify HomePage
     expect(find.byType(HomePage), findsOneWidget);
+    expect(currentStudent.email, 'maria.santos@cvsu.edu.ph');
   });
 
   test('Second Floor Blueprint room hit-testing for all sectors', () {
@@ -344,6 +385,10 @@ void main() {
     expect(find.text('ROOMS'), findsNothing);
     expect(find.text('INDOOR'), findsNothing);
     expect(find.text('OUTDOOR'), findsNothing);
+
+    // Verify student map does NOT expose AdminHeatMapPainter (distress signals are admin-only)
+    final customPaints = tester.widgetList<CustomPaint>(find.byType(CustomPaint));
+    expect(customPaints.any((cp) => cp.painter.runtimeType.toString() == 'AdminHeatMapPainter'), isFalse);
 
     // 2. Verify modernized search button exists on the upper right
     final searchBtn = find.text('Search Location');
@@ -531,7 +576,22 @@ void main() {
     // Verify back on Log In page
     expect(find.text('LOG IN'), findsNWidgets(2));
 
-    // Verify that Supabase sign up creates profile with user_role 'STUDENT'
+    // Verify that Supabase sign up rejects non-@cvsu.edu.ph email
+    final invalidRes = await SupabaseService.signUp(
+      studentId: '202699998',
+      firstName: 'Maria',
+      middleInitial: 'S',
+      lastName: 'Clara',
+      program: '(BSCS) Bachelor of Science in Computer Science',
+      yearLevel: '1st Year',
+      section: 'Section A',
+      username: 'mariaclara_invalid',
+      password: 'password123',
+      email: 'maria.clara@gmail.com',
+    );
+    expect(invalidRes.isSuccess, isFalse);
+
+    // Verify that Supabase sign up creates profile with user_role 'STUDENT' and @cvsu.edu.ph email
     final authRes = await SupabaseService.signUp(
       studentId: '202699999',
       firstName: 'Maria',
@@ -542,11 +602,12 @@ void main() {
       section: 'Section A',
       username: 'mariaclara',
       password: 'password123',
-      phoneNumber: '09123456789',
+      email: 'maria.clara@cvsu.edu.ph',
     );
 
     expect(authRes.isSuccess, isTrue);
     expect(authRes.student?.userRole, 'STUDENT');
+    expect(authRes.student?.email, 'maria.clara@cvsu.edu.ph');
   });
 
   testWidgets('Admin UI: Special credentials admin00/admin1234 login, 3 tabs navigation, heat map monitoring, history data, and profile functions',

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "190190065204",
+    "project_id": "sample-be6aa",
+    "storage_bucket": "sample-be6aa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:190190065204:android:0ffe71110e31ad4c839c61",
+        "android_client_info": {
+          "package_name": "com.example.resq_app_1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDXn-_E5H50PnAvz8PA9UtDA7Lv1oxYAhk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

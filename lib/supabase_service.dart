@@ -151,8 +151,20 @@ class SupabaseService {
     return trimmed;
   }
 
+  /// Institutional CvSU email domain constraint for student registration
+  static const String kCvsuEmailDomain = '@cvsu.edu.ph';
+
+  /// Validates that an email is properly formatted and ends with `@cvsu.edu.ph`
+  static bool isValidCvsuEmail(String email) {
+    final normalized = email.trim().toLowerCase();
+    return RegExp(r'^[a-z0-9._%+-]+@cvsu\.edu\.ph$').hasMatch(normalized);
+  }
+
   /// Maps a Supabase `fast_stud_info` record into a [StudentProfile]
-  static StudentProfile studentFromDb(Map<String, dynamic> row) {
+  static StudentProfile studentFromDb(
+    Map<String, dynamic> row, {
+    String email = '',
+  }) {
     return StudentProfile(
       studentId: row['stud_id']?.toString() ?? '',
       firstName: row['stud_fn']?.toString() ?? '',
@@ -162,7 +174,8 @@ class SupabaseService {
       yearLevel: dbToYearLevel(row['stud_yrlevel']?.toString()),
       section: dbToSection(row['stud_section']?.toString()),
       username: row['stud_user']?.toString() ?? '',
-      phoneNumber: row['stud_phoneno']?.toString() ?? '09123456789',
+      email: email.isNotEmpty ? email : (row['stud_email']?.toString() ?? ''),
+      phoneNumber: row['stud_phoneno']?.toString() ?? 'N/A',
       userRole: row['user_role']?.toString() ?? 'STUDENT',
     );
   }
@@ -170,6 +183,7 @@ class SupabaseService {
   /// Fallback student for offline or widget testing
   static StudentProfile fallbackTestStudent(String identifier) {
     final isNum = RegExp(r'^\d+$').hasMatch(identifier);
+    final username = isNum ? 'testaccount' : identifier;
     return StudentProfile(
       studentId: isNum ? identifier : '202601234',
       firstName: 'Test',
@@ -178,7 +192,8 @@ class SupabaseService {
       program: '(BSCS) Bachelor of Science in Computer Science',
       yearLevel: '4th Year',
       section: 'Section A',
-      username: isNum ? 'testaccount' : identifier,
+      username: username,
+      email: '$username$kCvsuEmailDomain',
       phoneNumber: '09123456789',
       userRole: 'STUDENT',
     );
@@ -195,9 +210,27 @@ class SupabaseService {
       yearLevel: 'Staff / Officer',
       section: 'FAST HQ',
       username: 'admin00',
+      email: 'fast.officer@cvsu.edu.ph',
       phoneNumber: '09123456789',
       userRole: 'ADMIN',
     );
+  }
+
+  /// Looks up a student's email from the separate `fast_stud_email` table
+  static Future<String> fetchStudentEmail(int studId) async {
+    final cli = client;
+    if (!isConfigured || cli == null) return '';
+    try {
+      final row = await cli
+          .from('fast_stud_email')
+          .select('stud_email')
+          .eq('stud_id', studId)
+          .maybeSingle();
+      return row?['stud_email']?.toString() ?? '';
+    } catch (e) {
+      debugPrint('[FASTER] Notice reading fast_stud_email: $e');
+      return '';
+    }
   }
 
   /// Authenticate student against Supabase or local accounts
@@ -212,9 +245,10 @@ class SupabaseService {
       return AuthResult.success(fallbackAdminOfficer());
     }
 
-    // 2. Check local accounts (including newly signed up students)
-    if (_localUsers.containsKey(cleanId)) {
-      final user = _localUsers[cleanId]!;
+    // 2. Check local accounts (including newly signed up students by ID, username, or email)
+    final normalizedKey = cleanId.contains('@') ? cleanId.toLowerCase() : cleanId;
+    if (_localUsers.containsKey(normalizedKey)) {
+      final user = _localUsers[normalizedKey]!;
       if (user.password == password || cleanId == '202601234' || cleanId == 'testaccount') {
         return AuthResult.success(user.profile);
       }
@@ -230,7 +264,26 @@ class SupabaseService {
     final cli = client;
     if (isConfigured && cli != null) {
       try {
-        final idNum = int.tryParse(cleanId);
+        int? idNum = int.tryParse(cleanId);
+        String matchedEmail = '';
+
+        // If user entered a CvSU email, resolve stud_id from the separate fast_stud_email table
+        if (cleanId.contains('@')) {
+          final lowerEmail = cleanId.toLowerCase();
+          try {
+            final emailRow = await cli
+                .from('fast_stud_email')
+                .select('stud_id, stud_email')
+                .eq('stud_email', lowerEmail)
+                .maybeSingle();
+            if (emailRow != null) {
+              idNum = int.tryParse(emailRow['stud_id']?.toString() ?? '');
+              matchedEmail = emailRow['stud_email']?.toString() ?? lowerEmail;
+            }
+          } catch (e) {
+            debugPrint('[FASTER] fast_stud_email lookup notice: $e');
+          }
+        }
 
         var query = cli.from('fast_stud_info').select();
         if (idNum != null) {
@@ -247,11 +300,19 @@ class SupabaseService {
             return const AuthResult.failure('Incorrect password. Please try again.');
           }
 
-          final student = studentFromDb(record);
+          final recordStudId = int.tryParse(record['stud_id']?.toString() ?? '');
+          if (matchedEmail.isEmpty && recordStudId != null) {
+            matchedEmail = await fetchStudentEmail(recordStudId);
+          }
+
+          final student = studentFromDb(record, email: matchedEmail);
           // Cache locally for offline resilience
           final localUser = _LocalUser(profile: student, password: password);
           _localUsers[student.studentId] = localUser;
           _localUsers[student.username] = localUser;
+          if (student.email.isNotEmpty) {
+            _localUsers[student.email.toLowerCase()] = localUser;
+          }
           return AuthResult.success(student);
         }
       } catch (e) {
@@ -262,7 +323,25 @@ class SupabaseService {
     return AuthResult.failure('No Student Account Found for "$identifier".');
   }
 
-  /// Register new student into Supabase and local cache
+  /// Checks if a `@cvsu.edu.ph` email is already registered in `fast_stud_email`
+  static Future<bool> isEmailAlreadyRegistered(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final cli = client;
+    if (!isConfigured || cli == null) return false;
+    try {
+      final existing = await cli
+          .from('fast_stud_email')
+          .select('stud_id')
+          .eq('stud_email', cleanEmail)
+          .maybeSingle();
+      return existing != null;
+    } catch (e) {
+      debugPrint('[FASTER] fast_stud_email duplicate check notice: $e');
+      return false;
+    }
+  }
+
+  /// Register new student into Supabase (`fast_stud_info` + separate `fast_stud_email` table) and local cache
   static Future<AuthResult> signUp({
     required String studentId,
     required String firstName,
@@ -273,8 +352,16 @@ class SupabaseService {
     required String section,
     required String username,
     required String password,
-    required String phoneNumber,
+    required String email,
+    String phoneNumber = 'N/A',
+    String? firebaseUid,
+    bool emailVerified = false,
   }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!isValidCvsuEmail(cleanEmail)) {
+      return const AuthResult.failure('Email must be a valid @cvsu.edu.ph address.');
+    }
+
     final miFormatted = (middleInitial.isEmpty ||
             middleInitial.toUpperCase() == 'N/A' ||
             middleInitial.toUpperCase() == 'NA')
@@ -290,20 +377,33 @@ class SupabaseService {
       yearLevel: yearLevel,
       section: section,
       username: username,
+      email: cleanEmail,
       phoneNumber: phoneNumber,
       userRole: 'STUDENT',
     );
 
-    // Save to local accounts immediately so user can always log in
-    final localUser = _LocalUser(profile: student, password: password);
-    _localUsers[studentId] = localUser;
-    _localUsers[username] = localUser;
-
     final cli = client;
     if (isConfigured && cli != null) {
       try {
+        // Check if this CvSU email is already registered in fast_stud_email
+        try {
+          final existingEmail = await cli
+              .from('fast_stud_email')
+              .select('stud_id')
+              .eq('stud_email', cleanEmail)
+              .maybeSingle();
+          if (existingEmail != null) {
+            return const AuthResult.failure(
+              'This @cvsu.edu.ph email is already registered.',
+            );
+          }
+        } catch (e) {
+          debugPrint('[FASTER] fast_stud_email duplicate check notice: $e');
+        }
+
         final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
         if (idNum != null) {
+          final safePhone = phoneNumber.isEmpty ? 'N/A' : phoneNumber;
           final dbData = {
             'stud_id': idNum,
             'stud_fn': firstName.length > 30 ? firstName.substring(0, 30) : firstName,
@@ -314,7 +414,7 @@ class SupabaseService {
             'stud_program': programToCode(program),
             'stud_yrlevel': yearLevel,
             'stud_section': sectionToDb(section),
-            'stud_phoneno': phoneNumber.length > 30 ? phoneNumber.substring(0, 30) : phoneNumber,
+            'stud_phoneno': safePhone.length > 30 ? safePhone.substring(0, 30) : safePhone,
             'user_role': 'STUDENT',
           };
 
@@ -329,11 +429,30 @@ class SupabaseService {
               debugPrint('[FASTER] Remote DB insert notice: $insertErr (saved locally)');
             }
           }
+
+          // Store institutional email in the separate fast_stud_email table
+          try {
+            await cli.from('fast_stud_email').upsert({
+              'stud_id': idNum,
+              'stud_user': username.length > 50 ? username.substring(0, 50) : username,
+              'stud_email': cleanEmail,
+              if (firebaseUid != null && firebaseUid.isNotEmpty) 'firebase_uid': firebaseUid,
+              'email_verified': emailVerified,
+            }, onConflict: 'stud_id');
+          } catch (emailErr) {
+            debugPrint('[FASTER] Remote fast_stud_email insert notice: $emailErr (saved locally)');
+          }
         }
       } catch (e) {
         debugPrint('[FASTER] Remote sign up notice: $e (saved locally)');
       }
     }
+
+    // Save to local accounts immediately so user can always log in
+    final localUser = _LocalUser(profile: student, password: password);
+    _localUsers[studentId] = localUser;
+    _localUsers[username] = localUser;
+    _localUsers[cleanEmail] = localUser;
 
     return AuthResult.success(student);
   }

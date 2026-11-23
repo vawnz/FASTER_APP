@@ -7,6 +7,7 @@ class StudentProfile {
   final String yearLevel;
   final String section;
   final String username;
+  final String email;
   final String phoneNumber;
   final String userRole;
 
@@ -19,7 +20,8 @@ class StudentProfile {
     required this.yearLevel,
     required this.section,
     required this.username,
-    this.phoneNumber = '09123456789',
+    this.email = '',
+    this.phoneNumber = 'N/A',
     this.userRole = 'STUDENT',
   });
 
@@ -42,6 +44,7 @@ class StudentProfile {
       'year_level': yearLevel,
       'section': section,
       'username': username,
+      'email': email,
       'phone_number': phoneNumber,
       'user_role': userRole,
       'created_at': DateTime.now().toIso8601String(),
@@ -90,6 +93,7 @@ const StudentProfile kDefaultStudentProfile = StudentProfile(
   yearLevel: '4th Year',
   section: 'Section A',
   username: 'juandelacruz',
+  email: 'juandelacruz@cvsu.edu.ph',
   phoneNumber: '09123456789',
   userRole: 'STUDENT',
 );

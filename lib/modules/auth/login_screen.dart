@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../supabase_service.dart';
+import '../../services/firebase_email_auth_service.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
 import '../../widgets/resq_logo.dart';
@@ -21,7 +23,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
   late Animation<double> _contentFadeIn;
 
   bool _isSignUp = false;
-  int _signUpPhase = 1; // 1: Student Details, 2: Phone Number
+  int _signUpPhase = 1; // 1: Student Details, 2: CvSU Email, 3: Waiting for Email Verification
   bool _rememberMe = true;
   bool _obscurePassword = true;
   bool _isSubmitting = false;
@@ -40,8 +42,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
   final _otherYearLevelController = TextEditingController();
   final _otherSectionController = TextEditingController();
 
-  // SIGN UP - Phone Number
-  final _phoneController = TextEditingController();
+  // SIGN UP - CvSU Email Verification
+  final _emailController = TextEditingController();
 
   // SIGN UP -- Can be Null
   String? _selectedProgram;
@@ -62,7 +64,10 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
   String? _otherSectionError;
   String? _signUpUsernameError;
   String? _signUpPasswordError;
-  String? _phoneError;
+  String? _emailError;
+  String? _verificationError;
+  Timer? _resendTimer;
+  int _resendSecondsLeft = 0;
 
   void _triggerLogoAnimation() {
     if (mounted) {
@@ -109,6 +114,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _animController.dispose();
     _loginIdentifierController.dispose();
     _loginPasswordController.dispose();
@@ -120,7 +126,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     _signUpPasswordController.dispose();
     _otherYearLevelController.dispose();
     _otherSectionController.dispose();
-    _phoneController.dispose();
+    _emailController.dispose();
     super.dispose();
   }
 
@@ -145,7 +151,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
       _otherSectionError = null;
       _signUpUsernameError = null;
       _signUpPasswordError = null;
-      _phoneError = null;
+      _emailError = null;
+      _verificationError = null;
     });
 
     bool isValid = true;
@@ -270,22 +277,187 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     return isValid;
   }
 
-  bool _validatePhone() {
-    final phone = _phoneController.text.trim();
-    if (phone.isEmpty) {
-      setState(() => _phoneError = 'Please enter your phone number.');
+  bool _validateEmail() {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) {
+      setState(() => _emailError = 'Please enter your CvSU email address.');
       return false;
     }
-    if (!phone.startsWith('09')) {
-      setState(() => _phoneError = 'Must start with 09 (Philippine mobile standard).');
+    if (email.contains(' ')) {
+      setState(() => _emailError = 'Email address must not include spaces.');
       return false;
     }
-    if (phone.length != 11 || !RegExp(r'^\d{11}$').hasMatch(phone)) {
-      setState(() => _phoneError = 'Must contain 11 digits ONLY.');
+    if (!email.toLowerCase().endsWith(SupabaseService.kCvsuEmailDomain)) {
+      setState(() => _emailError = 'Must end with @cvsu.edu.ph');
       return false;
     }
-    setState(() => _phoneError = null);
+    if (!SupabaseService.isValidCvsuEmail(email)) {
+      setState(() => _emailError = 'Enter a valid @cvsu.edu.ph email address.');
+      return false;
+    }
+    setState(() => _emailError = null);
     return true;
+  }
+
+  void _startResendCooldown() {
+    _resendTimer?.cancel();
+    setState(() => _resendSecondsLeft = 60);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendSecondsLeft <= 1) {
+        timer.cancel();
+        setState(() => _resendSecondsLeft = 0);
+      } else {
+        setState(() => _resendSecondsLeft -= 1);
+      }
+    });
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final resetEmailController = TextEditingController(
+      text: _loginIdentifierController.text.contains('@')
+          ? _loginIdentifierController.text.trim()
+          : '',
+    );
+    String? dialogError;
+    bool sending = false;
+    final dark = isGlassDark(context);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: dark ? const Color(0xFF1A1C28) : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(
+                  color: dark
+                      ? const Color(0xFFE50914).withValues(alpha: 0.35)
+                      : Colors.black12,
+                ),
+              ),
+              title: Text(
+                'Reset Password',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: dark ? Colors.white : const Color(0xFF202124),
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Enter your registered @cvsu.edu.ph email address to receive a Firebase password reset link.',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: dark ? Colors.white70 : const Color(0xFF555555),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: resetEmailController,
+                    keyboardType: TextInputType.emailAddress,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: dark ? Colors.white : const Color(0xFF202124),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'juandelacruz@cvsu.edu.ph',
+                      hintStyle: TextStyle(
+                        color: dark ? Colors.white54 : Colors.black45,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.email_outlined,
+                        color: Color(0xFFDF0D18),
+                        size: 20,
+                      ),
+                      errorText: dialogError,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: sending ? null : () => Navigator.pop(dialogCtx),
+                  child: Text(
+                    'Cancel',
+                    style: TextStyle(color: dark ? Colors.white70 : Colors.black54),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDF0D18),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: sending
+                      ? null
+                      : () async {
+                          final email = resetEmailController.text.trim();
+                          if (!SupabaseService.isValidCvsuEmail(email)) {
+                            setDialogState(() {
+                              dialogError = 'Enter a valid @cvsu.edu.ph email.';
+                            });
+                            return;
+                          }
+                          setDialogState(() {
+                            dialogError = null;
+                            sending = true;
+                          });
+                          final err = await FirebaseEmailAuthService.sendPasswordReset(email);
+                          if (!ctx.mounted) return;
+                          if (err != null) {
+                            setDialogState(() {
+                              sending = false;
+                              dialogError = err;
+                            });
+                          } else {
+                            Navigator.pop(dialogCtx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: const Color(0xFF2E7D32),
+                                  content: Text(
+                                    'Password reset email sent to ${email.toLowerCase()}.',
+                                    style: const TextStyle(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  child: sending
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Send Reset Link',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    resetEmailController.dispose();
   }
 
   Future<void> _handleSubmit() async {
@@ -328,6 +500,15 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
               currentStudent.userRole == 'ADMIN' ||
               currentStudent.userRole == 'OFFICER';
 
+          if (!isAdmin && currentStudent.email.isNotEmpty) {
+            unawaited(
+              FirebaseEmailAuthService.signInWithEmail(
+                email: currentStudent.email,
+                password: pwd,
+              ),
+            );
+          }
+
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -365,85 +546,151 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     } else {
       // SIGN UP FLOW:
       if (_signUpPhase == 1) {
-        // Phase 1: Validate Student Info & advance to Phase 2 (Phone Number)
+        // Phase 1: Validate Student Info & advance to Phase 2 (CvSU Email)
         if (_validateInputs()) {
           setState(() {
             _signUpPhase = 2;
-            _phoneError = null;
+            _emailError = null;
           });
         }
       } else if (_signUpPhase == 2) {
-        // Phase 2: Validate phone number & syncs to fast_stud_info
-        if (_validatePhone()) {
+        // Phase 2: Validate @cvsu.edu.ph email, send Firebase verification link, & advance to Phase 3
+        if (_validateEmail()) {
+          final emailAddr = _emailController.text.trim().toLowerCase();
+          final passwordText = _signUpPasswordController.text;
           setState(() => _isSubmitting = true);
           try {
-            final year = _selectedYearLevel == 'Other'
-                ? _otherYearLevelController.text.trim()
-                : (_selectedYearLevel ?? '1st Year');
-            final sec = _selectedSection == 'Other'
-                ? _otherSectionController.text.trim().toUpperCase()
-                : (_selectedSection ?? 'Section A');
-
-            final result = await SupabaseService.signUp(
-              studentId: _signUpStudentIDController.text.trim(),
-              firstName: _firstNameController.text.trim(),
-              middleInitial: _middleInitialController.text.trim(),
-              lastName: _lastNameController.text.trim(),
-              program: _selectedProgram ?? '(BSCS) Bachelor of Science in Computer Science',
-              yearLevel: year,
-              section: sec,
-              username: _signUpUsernameController.text.trim(),
-              password: _signUpPasswordController.text,
-              phoneNumber: _phoneController.text.trim(),
-            );
-
-            if (!result.isSuccess) {
+            final alreadyRegistered =
+                await SupabaseService.isEmailAlreadyRegistered(emailAddr);
+            if (alreadyRegistered) {
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: const Color(0xFFC62828),
-                    content: Text(
-                      result.errorMessage ?? 'Sign up failed.',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                );
+                setState(() {
+                  _emailError = 'This @cvsu.edu.ph email is already registered.';
+                });
               }
               return;
             }
 
-            currentStudent = result.student!;
+            final sendResult = await FirebaseEmailAuthService.sendVerificationEmail(
+              email: emailAddr,
+              password: passwordText,
+            );
+            if (!sendResult.isSuccess) {
+              if (mounted) {
+                setState(() {
+                  _emailError =
+                      sendResult.errorMessage ?? 'Failed to send verification email.';
+                });
+              }
+              return;
+            }
 
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  backgroundColor: const Color(0xFF2E7D32),
-                  content: Text(
-                    'Account Created! Welcome to FASTER, ${currentStudent.firstName}!',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  duration: const Duration(milliseconds: 1000),
-                ),
-              );
-
-              Future.delayed(const Duration(milliseconds: 250), () {
-                if (mounted) {
-                  Navigator.pushReplacement(
-                    context,
-                    PageRouteBuilder(
-                      pageBuilder: (_, _, _) => const HomePage(),
-                      transitionsBuilder: (_, anim, _, child) =>
-                          FadeTransition(opacity: anim, child: child),
-                      transitionDuration: const Duration(milliseconds: 400),
-                    ),
-                  );
-                }
+              setState(() {
+                _verificationError = null;
+                _signUpPhase = 3;
               });
+              _startResendCooldown();
             }
           } finally {
             if (mounted) {
               setState(() => _isSubmitting = false);
             }
+          }
+        }
+      } else if (_signUpPhase == 3) {
+        // Phase 3: Check Firebase emailVerified status & sync to Supabase
+        setState(() {
+          _isSubmitting = true;
+          _verificationError = null;
+        });
+        try {
+          final emailAddr = _emailController.text.trim().toLowerCase();
+          final passwordText = _signUpPasswordController.text;
+
+          final checkResult = await FirebaseEmailAuthService.checkEmailVerified(
+            email: emailAddr,
+          );
+
+          if (!checkResult.isVerified) {
+            if (mounted) {
+              setState(() {
+                _verificationError = checkResult.errorMessage ??
+                    'Email is not verified yet. Please click the verification link sent to your email.';
+              });
+            }
+            return;
+          }
+
+          final year = _selectedYearLevel == 'Other'
+              ? _otherYearLevelController.text.trim()
+              : (_selectedYearLevel ?? '1st Year');
+          final sec = _selectedSection == 'Other'
+              ? _otherSectionController.text.trim().toUpperCase()
+              : (_selectedSection ?? 'Section A');
+
+          final result = await SupabaseService.signUp(
+            studentId: _signUpStudentIDController.text.trim(),
+            firstName: _firstNameController.text.trim(),
+            middleInitial: _middleInitialController.text.trim(),
+            lastName: _lastNameController.text.trim(),
+            program: _selectedProgram ?? '(BSCS) Bachelor of Science in Computer Science',
+            yearLevel: year,
+            section: sec,
+            username: _signUpUsernameController.text.trim(),
+            password: passwordText,
+            email: emailAddr,
+            firebaseUid: checkResult.firebaseUid,
+            emailVerified: true,
+          );
+
+          if (!result.isSuccess) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: const Color(0xFFC62828),
+                  content: Text(
+                    result.errorMessage ?? 'Sign up failed.',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              );
+            }
+            return;
+          }
+
+          currentStudent = result.student!;
+          _resendTimer?.cancel();
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: const Color(0xFF2E7D32),
+                content: Text(
+                  'Email Verified! Welcome to FASTER, ${currentStudent.firstName}!',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                duration: const Duration(milliseconds: 1000),
+              ),
+            );
+
+            Future.delayed(const Duration(milliseconds: 250), () {
+              if (mounted) {
+                Navigator.pushReplacement(
+                  context,
+                  PageRouteBuilder(
+                    pageBuilder: (_, _, _) => const HomePage(),
+                    transitionsBuilder: (_, anim, _, child) =>
+                        FadeTransition(opacity: anim, child: child),
+                    transitionDuration: const Duration(milliseconds: 400),
+                  ),
+                );
+              }
+            });
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _isSubmitting = false);
           }
         }
       }
@@ -535,8 +782,10 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                               Text(
                                 _isSignUp
                                     ? (_signUpPhase == 1
-                                        ? 'Create an Account'
-                                        : 'Phone Number (Step 2 of 2)')
+                                        ? 'Create an Account (Step 1 of 3)'
+                                        : _signUpPhase == 2
+                                            ? 'CvSU Email (Step 2 of 3)'
+                                            : 'Verify Email (Step 3 of 3)')
                                     : 'Log In to Existing Account',
                                 style: const TextStyle(
                                   color: Colors.white,
@@ -701,13 +950,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                         ),
                                       ),
                                       GestureDetector(
-                                        onTap: () {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(
-                                              content: Text('Password reset instructions sent.'),
-                                            ),
-                                          );
-                                        },
+                                        onTap: _showForgotPasswordDialog,
                                         child: const Text(
                                           'Forgot Password?',
                                           style: TextStyle(
@@ -991,13 +1234,15 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                     ),
                                   ),
                                 ] else if (_signUpPhase == 2) ...[
-                                  // ==================== SIGN UP PHASE 2: PHONE NUMBER ====================
-                                  const Align(
+                                  // ==================== SIGN UP PHASE 2: CVSU EMAIL ====================
+                                  Align(
                                     alignment: Alignment.centerLeft,
                                     child: Text(
-                                      'Enter your mobile number to complete registration.',
+                                      'Enter your official CvSU email address to complete registration.',
                                       style: TextStyle(
-                                        color: Color(0xFF555555),
+                                        color: isGlassDark(context)
+                                            ? Colors.white70
+                                            : const Color(0xFF555555),
                                         fontSize: 13,
                                         fontWeight: FontWeight.w500,
                                       ),
@@ -1006,12 +1251,11 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                   const SizedBox(height: 14),
 
                                   _buildTextField(
-                                    controller: _phoneController,
-                                    hintText: '09XXXXXXXXX',
-                                    prefixIcon: const Icon(Icons.phone_android, color: Color(0xFFDF0D18), size: 20),
-                                    keyboardType: TextInputType.phone,
-                                    maxLength: 11,
-                                    errorText: _phoneError,
+                                    controller: _emailController,
+                                    hintText: 'armin.aragoncillo@cvsu.edu.ph',
+                                    prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFFDF0D18), size: 20),
+                                    keyboardType: TextInputType.emailAddress,
+                                    errorText: _emailError,
                                   ),
 
                                   const SizedBox(height: 8),
@@ -1023,7 +1267,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: const [
                                           Text(
-                                            '• Must start with 09 (Philippine mobile standard)',
+                                            '• Must use an official @cvsu.edu.ph email address',
                                             style: TextStyle(
                                               color: Color(0xFF7D6B6B),
                                               fontSize: 11.0,
@@ -1031,7 +1275,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                             ),
                                           ),
                                           Text(
-                                            '• Must contain 11 digits ONLY',
+                                            '• Must be a valid email format with no spaces',
                                             style: TextStyle(
                                               color: Color(0xFF7D6B6B),
                                               fontSize: 11.0,
@@ -1050,7 +1294,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                       onPressed: () {
                                         setState(() {
                                           _signUpPhase = 1;
-                                          _phoneError = null;
+                                          _emailError = null;
                                         });
                                         _triggerLogoAnimation();
                                       },
@@ -1065,7 +1309,225 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                       ),
                                     ),
                                   ),
-],
+                                ] else if (_signUpPhase == 3) ...[
+                                  // ==================== SIGN UP PHASE 3: WAITING FOR EMAIL VERIFICATION ====================
+                                  Builder(
+                                    builder: (ctx) {
+                                      final dark = isGlassDark(ctx);
+                                      final pendingUsername =
+                                          _signUpUsernameController.text.trim().isNotEmpty
+                                              ? _signUpUsernameController.text.trim()
+                                              : 'student';
+                                      final pendingEmail =
+                                          _emailController.text.trim().toLowerCase();
+
+                                      return Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(16),
+                                        decoration: BoxDecoration(
+                                          color: dark
+                                              ? const Color(0xCC1A1C28)
+                                              : Colors.white,
+                                          borderRadius: BorderRadius.circular(22),
+                                          border: Border.all(
+                                            color: dark
+                                                ? const Color(0xFFE50914)
+                                                    .withValues(alpha: 0.45)
+                                                : const Color(0xFFF02626)
+                                                    .withValues(alpha: 0.35),
+                                            width: 1.5,
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black
+                                                  .withValues(alpha: dark ? 0.35 : 0.05),
+                                              blurRadius: 12,
+                                              offset: const Offset(0, 4),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Column(
+                                          children: [
+                                            Container(
+                                              width: 52,
+                                              height: 52,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: const Color(0xFFDF0D18)
+                                                    .withValues(alpha: 0.14),
+                                                border: Border.all(
+                                                  color: const Color(0xFFDF0D18)
+                                                      .withValues(alpha: 0.45),
+                                                  width: 1.5,
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.mark_email_unread_outlined,
+                                                color: Color(0xFFDF0D18),
+                                                size: 26,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              "Waiting for '$pendingUsername' to verify email",
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: dark
+                                                    ? Colors.white
+                                                    : const Color(0xFF202124),
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 12,
+                                                vertical: 5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: dark
+                                                    ? Colors.white.withValues(alpha: 0.07)
+                                                    : const Color(0xFFF5F5F7),
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                              child: Text(
+                                                pendingEmail,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: dark
+                                                      ? const Color(0xFFFF8A80)
+                                                      : const Color(0xFFDF0D18),
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              'A verification link has been sent to your CvSU student email. Open your inbox (or Spam folder), click the link, then tap "I\'VE VERIFIED MY EMAIL" below.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: dark
+                                                    ? Colors.white70
+                                                    : const Color(0xFF555555),
+                                                fontSize: 12.0,
+                                                height: 1.4,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+
+                                  if (_verificationError != null) ...[
+                                    const SizedBox(height: 10),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        child: Text(
+                                          _verificationError!,
+                                          style: TextStyle(
+                                            color: Colors.red.shade400,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      TextButton.icon(
+                                        onPressed: _isSubmitting
+                                            ? null
+                                            : () async {
+                                                await FirebaseEmailAuthService
+                                                    .cancelPendingVerification();
+                                                if (!mounted) return;
+                                                _resendTimer?.cancel();
+                                                setState(() {
+                                                  _resendSecondsLeft = 0;
+                                                  _signUpPhase = 2;
+                                                  _verificationError = null;
+                                                });
+                                                _triggerLogoAnimation();
+                                              },
+                                        style: TextButton.styleFrom(
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(0, 32),
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        icon: const Icon(Icons.arrow_back, size: 16, color: Color(0xFFDF0D18)),
+                                        label: const Text(
+                                          'Change Email',
+                                          style: TextStyle(
+                                            color: Color(0xFFDF0D18),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: _resendSecondsLeft > 0 || _isSubmitting
+                                            ? null
+                                            : () async {
+                                                final messenger = ScaffoldMessenger.of(context);
+                                                final emailAddr =
+                                                    _emailController.text.trim().toLowerCase();
+                                                final err = await FirebaseEmailAuthService
+                                                    .resendVerificationEmail();
+                                                if (!mounted) return;
+                                                if (err != null) {
+                                                  setState(() => _verificationError = err);
+                                                  return;
+                                                }
+                                                setState(() => _verificationError = null);
+                                                _startResendCooldown();
+                                                messenger.showSnackBar(
+                                                  SnackBar(
+                                                    backgroundColor: const Color(0xFF1E293B),
+                                                    content: Text(
+                                                      'Verification link resent to $emailAddr.',
+                                                      style: const TextStyle(
+                                                        fontWeight: FontWeight.bold,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                    duration: const Duration(seconds: 3),
+                                                  ),
+                                                );
+                                              },
+                                        style: TextButton.styleFrom(
+                                          padding: EdgeInsets.zero,
+                                          minimumSize: const Size(0, 32),
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        child: Text(
+                                          _resendSecondsLeft > 0
+                                              ? 'Resend Link (${_resendSecondsLeft}s)'
+                                              : 'Resend Link',
+                                          style: TextStyle(
+                                            color: _resendSecondsLeft > 0
+                                                ? Colors.grey
+                                                : const Color(0xFFF45C5C),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
+                                            decoration: _resendSecondsLeft > 0
+                                                ? TextDecoration.none
+                                                : TextDecoration.underline,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
 
                                 const SizedBox(height: 24),
 
@@ -1097,7 +1559,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                                 ? 'LOG IN'
                                                 : _signUpPhase == 1
                                                     ? 'CONTINUE TO VERIFICATION'
-                                                    : 'COMPLETE SIGN UP',
+                                                    : _signUpPhase == 2
+                                                        ? 'SEND VERIFICATION EMAIL'
+                                                        : "I'VE VERIFIED MY EMAIL",
                                             style: const TextStyle(
                                               fontSize: 16.5,
                                               fontWeight: FontWeight.w800,
@@ -1112,7 +1576,14 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                 // Switch between Log In/ Sign up
                                 GestureDetector(
                                   onTap: () {
+                                    if (_isSignUp && _signUpPhase == 3) {
+                                      unawaited(
+                                        FirebaseEmailAuthService.cancelPendingVerification(),
+                                      );
+                                    }
+                                    _resendTimer?.cancel();
                                     setState(() {
+                                      _resendSecondsLeft = 0;
                                       _isSignUp = !_isSignUp;
                                       _signUpPhase = 1;
                                       _loginIdentifierError = null;
@@ -1128,7 +1599,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                       _otherSectionError = null;
                                       _signUpUsernameError = null;
                                       _signUpPasswordError = null;
-                                      _phoneError = null;
+                                      _emailError = null;
+                                      _verificationError = null;
                                     });
                                     _triggerLogoAnimation();
                                   },

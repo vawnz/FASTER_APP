@@ -8,7 +8,7 @@ String getSecondFloorStaircase(Offset? loc) {
 }
 
 // CAMPUS LOCATIONS MODEL & CATALOG
-// ============================================================
+//
 
 class CampusLocation {
   final String name;

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'firebase_options.dart';
 import 'supabase_service.dart';
 import 'core/constants.dart';
 import 'modules/auth/login_screen.dart';
@@ -29,6 +31,14 @@ export 'modules/admin/services/distress_sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final firebaseOptions = DefaultFirebaseOptions.currentPlatformOrNull;
+    if (firebaseOptions != null && Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: firebaseOptions);
+    }
+  } catch (e, stack) {
+    debugPrint('Firebase initialization error: $e\n$stack');
+  }
   await SupabaseService.initialize();
   await DistressSyncService.initialize();
   runApp(const CardApp());

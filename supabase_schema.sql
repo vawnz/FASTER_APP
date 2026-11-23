@@ -60,6 +60,20 @@ CREATE TABLE IF NOT EXISTS public.user_request (
 
 ALTER TABLE public.user_request ADD COLUMN IF NOT EXISTS user_reqtime TIMESTAMPTZ DEFAULT NOW();
 
+-- 3b. Separate Student Email Table (fast_stud_email)
+-- Stores institutional @cvsu.edu.ph email addresses without altering existing tables.
+-- Ready for upcoming Firebase Email Authentication integration (firebase_uid / email_verified).
+CREATE TABLE IF NOT EXISTS public.fast_stud_email (
+    id BIGSERIAL PRIMARY KEY,
+    stud_id BIGINT UNIQUE NOT NULL REFERENCES public.fast_stud_info(stud_id) ON DELETE CASCADE,
+    stud_user VARCHAR(50) NOT NULL,
+    stud_email VARCHAR(120) UNIQUE NOT NULL
+        CHECK (LOWER(stud_email) ~ '^[a-z0-9._%+-]+@cvsu\.edu\.ph$'),
+    firebase_uid VARCHAR(128),
+    email_verified BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- 4. Safely drop any legacy broken triggers referencing old schema
 DROP TRIGGER IF EXISTS trigger_sync_distress ON public.fast_stud_info;
 DROP TRIGGER IF EXISTS trigger_auto_record ON public.fast_stud_info;
@@ -69,6 +83,7 @@ DROP FUNCTION IF EXISTS public.fn_sync_distress_record();
 ALTER TABLE public.fast_stud_info ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fast_stud_record ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_request ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fast_stud_email ENABLE ROW LEVEL SECURITY;
 
 -- Allow anon read/write policies
 DO $$
@@ -81,6 +96,9 @@ BEGIN
 
     DROP POLICY IF EXISTS "Anon public full access user_request" ON public.user_request;
     CREATE POLICY "Anon public full access user_request" ON public.user_request FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Anon public full access fast_stud_email" ON public.fast_stud_email;
+    CREATE POLICY "Anon public full access fast_stud_email" ON public.fast_stud_email FOR ALL USING (true) WITH CHECK (true);
 END
 $$;
 
