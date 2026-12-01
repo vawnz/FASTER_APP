@@ -281,6 +281,19 @@ class FirebaseEmailAuthService {
     }
   }
 
+  /// Deletes a just-created Firebase user if downstream Supabase registration fails
+  static Future<void> rollbackCreatedUser(String? expectedUid) async {
+    if (!_isFirebaseReady || expectedUid == null || expectedUid.isEmpty) return;
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null && user.uid == expectedUid) {
+        await user.delete();
+      }
+    } catch (e) {
+      debugPrint('[FASTER] FirebaseAuth rollback notice: $e');
+    }
+  }
+
   /// Signs out of Firebase Auth cleanly
   static Future<void> signOut() async {
     if (!_isFirebaseReady) return;

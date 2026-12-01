@@ -13,6 +13,7 @@ export 'models/student_profile.dart';
 export 'widgets/glass_widgets.dart';
 export 'widgets/resq_logo.dart';
 export 'modules/auth/login_screen.dart';
+export 'modules/auth/terms_and_conditions_screen.dart';
 export 'modules/home/home_screen.dart';
 export 'modules/map/map_screen.dart';
 export 'modules/map/base_map_painter.dart';

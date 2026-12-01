@@ -7,6 +7,69 @@ import 'package:faster/services/firebase_email_auth_service.dart';
 import 'package:faster/modules/map/campus_map_data.dart';
 
 void main() {
+  Future<void> acceptTermsAndConditions(WidgetTester tester) async {
+    expect(find.byType(TermsAndConditionsScreen), findsOneWidget);
+    expect(find.text('Terms & Conditions'), findsOneWidget);
+    final acceptBtn = find.byKey(const ValueKey('tos_accept_button'));
+    await tester.scrollUntilVisible(
+      acceptBtn,
+      400.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(acceptBtn);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Terms & Conditions cannot be skipped, supports Scroll to Top, and unlocks Sign Up on Accept',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const CardApp());
+    await tester.pump(const Duration(milliseconds: 3000));
+    await tester.pumpAndSettle();
+
+    // Tap "Create an Account?" -> opens mandatory Terms & Conditions
+    await tester.tap(find.text('Create an Account?'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TermsAndConditionsScreen), findsOneWidget);
+    expect(find.text('Terms & Conditions'), findsOneWidget);
+    expect(find.text('FASTer: FAST Emergency Response'), findsOneWidget);
+
+    // Declining/closing returns to Log In (cannot skip ToS)
+    await tester.tap(find.byKey(const ValueKey('tos_decline_button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TermsAndConditionsScreen), findsNothing);
+    expect(find.text('LOG IN'), findsNWidgets(2));
+    expect(find.text('SIGN UP'), findsNothing);
+
+    // Open ToS again, scroll to bottom, test Scroll to Top, then Accept & Continue
+    await tester.tap(find.text('Create an Account?'));
+    await tester.pumpAndSettle();
+
+    final acceptBtn = find.byKey(const ValueKey('tos_accept_button'));
+    final scrollTopBtn = find.byKey(const ValueKey('tos_scroll_top_button'));
+    await tester.scrollUntilVisible(
+      scrollTopBtn,
+      400.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('All rights reserved. FASTer'), findsOneWidget);
+    expect(acceptBtn, findsOneWidget);
+    expect(scrollTopBtn, findsOneWidget);
+
+    // Tap Scroll to Top and verify we returned to top
+    await tester.tap(scrollTopBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('FASTer: FAST Emergency Response'), findsOneWidget);
+
+    // Scroll back down and tap Accept & Continue -> enters Sign Up Step 1
+    await acceptTermsAndConditions(tester);
+    expect(find.text('SIGN UP'), findsOneWidget);
+    expect(find.text('Create an Account (Step 1 of 3)'), findsOneWidget);
+  });
+
   testWidgets('Splash -> Login -> Home -> Profile -> Sign Out flow',
       (WidgetTester tester) async {
     await tester.pumpWidget(const CardApp());
@@ -90,6 +153,9 @@ void main() {
     expect(createAccountLink, findsOneWidget);
     await tester.tap(createAccountLink);
     await tester.pumpAndSettle();
+
+    // Accept mandatory Terms & Conditions before Sign Up
+    await acceptTermsAndConditions(tester);
 
     // Verify Sign Up page header and title
     expect(find.text('SIGN UP'), findsOneWidget);
@@ -209,9 +275,10 @@ void main() {
     // 1. Verify no back arrow in Login header
     expect(find.byIcon(Icons.arrow_back_ios_new), findsNothing);
 
-    // Switch to Sign Up
+    // Switch to Sign Up (accept mandatory Terms & Conditions first)
     await tester.tap(find.text('Create an Account?'));
     await tester.pumpAndSettle();
+    await acceptTermsAndConditions(tester);
 
     // Verify no back arrow in Sign Up header
     expect(find.byIcon(Icons.arrow_back_ios_new), findsNothing);
@@ -549,15 +616,16 @@ void main() {
     expect(find.text('LOG IN'), findsNWidgets(2));
     expect(find.text('Create an Account?'), findsOneWidget);
 
-    // Tap "Create an Account?" to navigate to Sign Up
+    // Tap "Create an Account?" to open Terms & Conditions
     await tester.tap(find.text('Create an Account?'));
 
     // Mid-animation check: FadeTransition is active during transition
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(FadeTransition), findsWidgets);
 
-    // Settle transition
+    // Settle transition and accept mandatory Terms & Conditions
     await tester.pumpAndSettle();
+    await acceptTermsAndConditions(tester);
 
     // Verify Sign Up page is active
     expect(find.text('SIGN UP'), findsOneWidget);

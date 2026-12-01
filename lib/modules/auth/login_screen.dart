@@ -5,6 +5,7 @@ import '../../services/firebase_email_auth_service.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
 import '../../widgets/resq_logo.dart';
+import 'terms_and_conditions_screen.dart';
 import '../home/home_screen.dart';
 import '../admin/admin_main_screen.dart';
 
@@ -487,7 +488,10 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                   backgroundColor: const Color(0xFFC62828),
                   content: Text(
                     result.errorMessage ?? 'Login failed. Please check credentials.',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               );
@@ -546,12 +550,49 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     } else {
       // SIGN UP FLOW:
       if (_signUpPhase == 1) {
-        // Phase 1: Validate Student Info & advance to Phase 2 (CvSU Email)
+        // Phase 1: Validate Student Info & verify Student ID / Username aren't already taken
         if (_validateInputs()) {
-          setState(() {
-            _signUpPhase = 2;
-            _emailError = null;
-          });
+          setState(() => _isSubmitting = true);
+          try {
+            final availability = await SupabaseService.checkStudentAvailability(
+              studentId: _signUpStudentIDController.text.trim(),
+              username: _signUpUsernameController.text.trim(),
+            );
+            if (availability.isNotEmpty) {
+              if (mounted) {
+                setState(() {
+                  _signUpStudentIDError = availability['studentIdError'];
+                  _signUpUsernameError = availability['usernameError'];
+                });
+                final msg = availability['studentIdError'] ??
+                    availability['usernameError'] ??
+                    'Account already exists.';
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    backgroundColor: const Color(0xFFC62828),
+                    content: Text(
+                      msg,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return;
+            }
+            if (mounted) {
+              setState(() {
+                _signUpPhase = 2;
+                _emailError = null;
+              });
+            }
+          } finally {
+            if (mounted) {
+              setState(() => _isSubmitting = false);
+            }
+          }
         }
       } else if (_signUpPhase == 2) {
         // Phase 2: Validate @cvsu.edu.ph email, send Firebase verification link, & advance to Phase 3
@@ -645,13 +686,19 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
           );
 
           if (!result.isSuccess) {
+            await FirebaseEmailAuthService.rollbackCreatedUser(
+              checkResult.firebaseUid,
+            );
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   backgroundColor: const Color(0xFFC62828),
                   content: Text(
                     result.errorMessage ?? 'Sign up failed.',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               );
@@ -1575,8 +1622,23 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
 
                                 // Switch between Log In/ Sign up
                                 GestureDetector(
-                                  onTap: () {
-                                    if (_isSignUp && _signUpPhase == 3) {
+                                  onTap: () async {
+                                    if (!_isSignUp) {
+                                      // Mandatory Terms & Conditions gate before entering Sign Up
+                                      final accepted = await Navigator.of(context).push<bool>(
+                                        PageRouteBuilder<bool>(
+                                          pageBuilder: (_, _, _) =>
+                                              const TermsAndConditionsScreen(),
+                                          transitionsBuilder: (_, anim, _, child) =>
+                                              FadeTransition(opacity: anim, child: child),
+                                          transitionDuration:
+                                              const Duration(milliseconds: 220),
+                                        ),
+                                      );
+                                      if (!mounted || accepted != true) {
+                                        return;
+                                      }
+                                    } else if (_signUpPhase == 3) {
                                       unawaited(
                                         FirebaseEmailAuthService.cancelPendingVerification(),
                                       );

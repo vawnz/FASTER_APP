@@ -323,6 +323,54 @@ class SupabaseService {
     return AuthResult.failure('No Student Account Found for "$identifier".');
   }
 
+  /// Checks if a Student ID or Username is already registered in `fast_stud_info`.
+  /// Returns a map with optional `'studentIdError'` and `'usernameError'` messages.
+  static Future<Map<String, String>> checkStudentAvailability({
+    required String studentId,
+    required String username,
+  }) async {
+    final errors = <String, String>{};
+    final cli = client;
+    if (!isConfigured || cli == null) return errors;
+
+    final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
+    final cleanUser = username.trim();
+
+    if (idNum != null) {
+      try {
+        final existingId = await cli
+            .from('fast_stud_info')
+            .select('stud_id')
+            .eq('stud_id', idNum)
+            .maybeSingle();
+        if (existingId != null) {
+          errors['studentIdError'] =
+              'Student ID $studentId is already registered. Please log in instead.';
+        }
+      } catch (e) {
+        debugPrint('[FASTER] fast_stud_info stud_id availability check notice: $e');
+      }
+    }
+
+    if (cleanUser.isNotEmpty) {
+      try {
+        final existingUser = await cli
+            .from('fast_stud_info')
+            .select('stud_id')
+            .eq('stud_user', cleanUser)
+            .maybeSingle();
+        if (existingUser != null) {
+          errors['usernameError'] =
+              'Username "$cleanUser" is already taken. Please choose another.';
+        }
+      } catch (e) {
+        debugPrint('[FASTER] fast_stud_info stud_user availability check notice: $e');
+      }
+    }
+
+    return errors;
+  }
+
   /// Checks if a `@cvsu.edu.ph` email is already registered in `fast_stud_email`
   static Future<bool> isEmailAlreadyRegistered(String email) async {
     final cleanEmail = email.trim().toLowerCase();
@@ -402,49 +450,100 @@ class SupabaseService {
         }
 
         final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
-        if (idNum != null) {
-          final safePhone = phoneNumber.isEmpty ? 'N/A' : phoneNumber;
-          final dbData = {
-            'stud_id': idNum,
-            'stud_fn': firstName.length > 30 ? firstName.substring(0, 30) : firstName,
-            'stud_mi': miFormatted.length > 30 ? miFormatted.substring(0, 30) : miFormatted,
-            'stud_ln': lastName.length > 30 ? lastName.substring(0, 30) : lastName,
-            'stud_user': username.length > 30 ? username.substring(0, 30) : username,
-            'stud_password': password.length > 30 ? password.substring(0, 30) : password,
-            'stud_program': programToCode(program),
-            'stud_yrlevel': yearLevel,
-            'stud_section': sectionToDb(section),
-            'stud_phoneno': safePhone.length > 30 ? safePhone.substring(0, 30) : safePhone,
-            'user_role': 'STUDENT',
-          };
+        if (idNum == null) {
+          return const AuthResult.failure('Student ID must contain valid numbers.');
+        }
 
-          try {
-            await cli.from('fast_stud_info').insert(dbData);
-          } catch (insertErr) {
-            final errStr = insertErr.toString();
-            if (errStr.contains('user_role') || errStr.contains('PGRST204')) {
-              final fallbackData = Map<String, dynamic>.from(dbData)..remove('user_role');
+        // Pre-check duplicate Student ID or Username before writing to any table
+        final availability = await checkStudentAvailability(
+          studentId: studentId,
+          username: username,
+        );
+        if (availability.containsKey('studentIdError')) {
+          return AuthResult.failure(availability['studentIdError']);
+        }
+        if (availability.containsKey('usernameError')) {
+          return AuthResult.failure(availability['usernameError']);
+        }
+
+        final safePhone = phoneNumber.isEmpty ? 'N/A' : phoneNumber;
+        final dbData = {
+          'stud_id': idNum,
+          'stud_fn': firstName.length > 30 ? firstName.substring(0, 30) : firstName,
+          'stud_mi': miFormatted.length > 30 ? miFormatted.substring(0, 30) : miFormatted,
+          'stud_ln': lastName.length > 30 ? lastName.substring(0, 30) : lastName,
+          'stud_user': username.length > 30 ? username.substring(0, 30) : username,
+          'stud_password': password.length > 30 ? password.substring(0, 30) : password,
+          'stud_program': programToCode(program),
+          'stud_yrlevel': yearLevel,
+          'stud_section': sectionToDb(section),
+          'stud_phoneno': safePhone.length > 30 ? safePhone.substring(0, 30) : safePhone,
+          'user_role': 'STUDENT',
+        };
+
+        try {
+          await cli.from('fast_stud_info').insert(dbData);
+        } catch (insertErr) {
+          final errStr = insertErr.toString();
+          if (errStr.contains('23505') || errStr.toLowerCase().contains('duplicate key')) {
+            return const AuthResult.failure(
+              'This Student ID or Username is already registered. Please log in instead.',
+            );
+          } else if (errStr.contains('user_role') || errStr.contains('PGRST204')) {
+            final fallbackData = Map<String, dynamic>.from(dbData)..remove('user_role');
+            try {
               await cli.from('fast_stud_info').insert(fallbackData);
-            } else {
-              debugPrint('[FASTER] Remote DB insert notice: $insertErr (saved locally)');
+            } catch (fallbackErr) {
+              return AuthResult.failure(
+                'Could not save account to database: $fallbackErr',
+              );
             }
-          }
-
-          // Store institutional email in the separate fast_stud_email table
-          try {
-            await cli.from('fast_stud_email').upsert({
-              'stud_id': idNum,
-              'stud_user': username.length > 50 ? username.substring(0, 50) : username,
-              'stud_email': cleanEmail,
-              if (firebaseUid != null && firebaseUid.isNotEmpty) 'firebase_uid': firebaseUid,
-              'email_verified': emailVerified,
-            }, onConflict: 'stud_id');
-          } catch (emailErr) {
-            debugPrint('[FASTER] Remote fast_stud_email insert notice: $emailErr (saved locally)');
+          } else {
+            return AuthResult.failure(
+              'Could not save account to database: $insertErr',
+            );
           }
         }
+
+        // Ensure a corresponding baseline record exists in fast_stud_record
+        // (if the DB trigger on fast_stud_info did not already create one)
+        try {
+          final existingRecord = await cli
+              .from('fast_stud_record')
+              .select('stud_id')
+              .eq('stud_id', idNum)
+              .maybeSingle();
+          if (existingRecord == null) {
+            final fullName = student.fullName;
+            await cli.from('fast_stud_record').insert({
+              'stud_id': idNum,
+              'stud_name': fullName.length > 90 ? fullName.substring(0, 90) : fullName,
+              'stud_program': programToCode(program),
+              'stud_yrlevel': yearLevel,
+              'stud_section': sectionToDb(section),
+              'user_role': 'STUDENT',
+              'stud_status': 'INACTIVE',
+              'stud_reqtime': DateTime.now().toIso8601String(),
+            });
+          }
+        } catch (recordErr) {
+          debugPrint('[FASTER] fast_stud_record sync notice: $recordErr');
+        }
+
+        // Store institutional email in the separate fast_stud_email table
+        try {
+          await cli.from('fast_stud_email').upsert({
+            'stud_id': idNum,
+            'stud_user': username.length > 50 ? username.substring(0, 50) : username,
+            'stud_email': cleanEmail,
+            if (firebaseUid != null && firebaseUid.isNotEmpty) 'firebase_uid': firebaseUid,
+            'email_verified': emailVerified,
+          }, onConflict: 'stud_id');
+        } catch (emailErr) {
+          debugPrint('[FASTER] Remote fast_stud_email insert notice: $emailErr');
+        }
       } catch (e) {
-        debugPrint('[FASTER] Remote sign up notice: $e (saved locally)');
+        return AuthResult.failure('Sign up failed: $e');
       }
     }
 
