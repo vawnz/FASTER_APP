@@ -33,9 +33,9 @@ class ContactsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 20),
-        const _ContactCard(title: 'Campus Emergency', subtitle: 'Emergency Response Team', icon: Icons.local_police),
-        const _ContactCard(title: 'Campus Security', subtitle: 'Security Office', icon: Icons.security),
-        const _ContactCard(title: 'Medical Assistance', subtitle: 'Campus Clinic', icon: Icons.local_hospital),
+        const _ContactCard(title: 'O.S.A.S.', subtitle: 'Student Affairs', icon: Icons.local_police),
+        const _ContactCard(title: 'Campus Security', subtitle: 'Guard House', icon: Icons.security),
+        const _ContactCard(title: 'Medical Assistance', subtitle: 'First Aid Service Team Office', icon: Icons.local_hospital),
         const _ContactCard(title: 'Fire Emergency', subtitle: 'Fire Response', icon: Icons.local_fire_department),
       ],
     );
