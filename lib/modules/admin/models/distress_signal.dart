@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../map/map_search.dart';
 
 enum DistressUrgency { critical, high, moderate }
 enum DistressStatus { active, dispatched, resolved }
@@ -80,20 +81,30 @@ class DistressSignal {
     String emergencyType = map['emergency_type']?.toString() ?? 'Emergency Distress Call';
     String phone = map['phone_number']?.toString() ?? map['stud_phoneno']?.toString() ?? '09123456789';
 
-    // Prefer the dedicated `distress_loc` column; fall back to legacy JSON inside `user_role` if present.
+    // Prefer the dedicated `distress_loc` column; fall back to compact `stud_status` tag
+    // (`ACTIVE DISTRESS|<floor>|<room>`) or legacy JSON inside `user_role` if present.
     final rawDistressLoc = map['distress_loc']?.toString().trim() ?? '';
     final rawUserRole = map['user_role']?.toString().trim() ?? '';
+    final rawStatus = (map['stud_status'] ?? map['status'])?.toString().trim() ?? '';
     final locSource = rawDistressLoc.isNotEmpty
         ? rawDistressLoc
         : (rawUserRole.startsWith('{') && rawUserRole.endsWith('}') ? rawUserRole : '');
+
+    bool coordsResolved = map['coord_x'] != null && map['coord_y'] != null;
 
     if (locSource.startsWith('{') && locSource.endsWith('}')) {
       try {
         final decoded = jsonDecode(locSource);
         if (decoded is Map) {
           if (decoded['floor'] != null) floorVal = int.tryParse(decoded['floor'].toString()) ?? floorVal;
-          if (decoded['x'] != null) posX = double.tryParse(decoded['x'].toString()) ?? posX;
-          if (decoded['y'] != null) posY = double.tryParse(decoded['y'].toString()) ?? posY;
+          if (decoded['x'] != null) {
+            posX = double.tryParse(decoded['x'].toString()) ?? posX;
+            coordsResolved = true;
+          }
+          if (decoded['y'] != null) {
+            posY = double.tryParse(decoded['y'].toString()) ?? posY;
+            coordsResolved = true;
+          }
           if (decoded['room'] != null) room = decoded['room'].toString();
           if (decoded['type'] != null) emergencyType = decoded['type'].toString();
           if (decoded['phone'] != null) phone = decoded['phone'].toString();
@@ -101,6 +112,37 @@ class DistressSignal {
       } catch (_) {}
     } else if (locSource.isNotEmpty && room == 'Campus Grounds') {
       room = locSource;
+    }
+
+    // Parse compact fallback status tag (`ACTIVE DISTRESS|<floor>|<room>` or `DISPATCHED|<floor>|<room>`)
+    if (rawStatus.contains('|')) {
+      final parts = rawStatus.split('|');
+      if (parts.length >= 3) {
+        final parsedFloor = int.tryParse(parts[1].trim());
+        final parsedRoom = parts.sublist(2).join('|').trim();
+        if (parsedFloor != null && rawDistressLoc.isEmpty) {
+          floorVal = parsedFloor;
+        }
+        if (parsedRoom.isNotEmpty && room == 'Campus Grounds') {
+          room = parsedRoom;
+        }
+      }
+    }
+
+    // If coordinates weren't explicitly stored yet, resolve them from the campus room catalog
+    if (!coordsResolved && room != 'Campus Grounds') {
+      final upperRoom = room.toUpperCase();
+      for (final loc in kCampusLocations) {
+        final locUpper = loc.name.toUpperCase();
+        if (locUpper == upperRoom ||
+            locUpper.startsWith(upperRoom) ||
+            upperRoom.startsWith(locUpper)) {
+          posX = loc.coordinates.dx;
+          posY = loc.coordinates.dy;
+          floorVal = loc.floor;
+          break;
+        }
+      }
     }
 
     final cleanRole = (rawUserRole.isNotEmpty && !rawUserRole.startsWith('{'))
@@ -112,7 +154,7 @@ class DistressSignal {
     if (urgStr.contains('HIGH')) urgency = DistressUrgency.high;
     if (urgStr.contains('MODERATE') || urgStr.contains('LOW')) urgency = DistressUrgency.moderate;
 
-    final statusStr = (map['stud_status'] ?? map['status'])?.toString().toUpperCase() ?? '';
+    final statusStr = rawStatus.toUpperCase();
     DistressStatus status = DistressStatus.active;
     if (statusStr.contains('DISPATCH')) status = DistressStatus.dispatched;
     if (statusStr.contains('RESOLVE')) status = DistressStatus.resolved;

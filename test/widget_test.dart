@@ -85,7 +85,7 @@ void main() {
     // Verify Login page elements from Figma
     expect(find.text('LOG IN'), findsNWidgets(2)); // Header title and button
     expect(find.text('Log In to Existing Account'), findsOneWidget);
-    expect(find.text('Enter Student ID or Username'), findsOneWidget);
+    expect(find.text('Enter your ID, Username or Email.'), findsOneWidget);
     expect(find.text('Enter Password'), findsOneWidget);
     expect(find.text('• Sign in using your Student ID or Username'), findsOneWidget);
 
@@ -96,7 +96,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify validation errors appear for empty inputs
-    expect(find.text('Please enter your Student ID or Username.'), findsOneWidget);
+    expect(
+      find.text('Please enter your ID (Student, Faculty, Staff), Username, or Email.'),
+      findsOneWidget,
+    );
     expect(find.text('Please enter your password.'), findsOneWidget);
 
     // Enter user credentials (fields are now initially blank)
@@ -139,7 +142,7 @@ void main() {
 
     expect(find.byType(AuthSplashScreen), findsOneWidget);
     expect(find.text('LOG IN'), findsNWidgets(2));
-    expect(find.text('Enter Student ID or Username'), findsOneWidget);
+    expect(find.text('Enter your ID, Username or Email.'), findsOneWidget);
   });
 
   testWidgets('Sign Up module verifies all required student fields, dropdown options, and CvSU email submission',
@@ -805,7 +808,7 @@ void main() {
     expect(find.byType(AdminProfileTab), findsOneWidget);
     expect(find.text('Officer Profile'), findsOneWidget);
     expect(find.text('FAST Officer'), findsOneWidget);
-    expect(find.text('HQ DISPATCH'), findsOneWidget);
+    expect(find.text('Admin Account'), findsOneWidget);
     expect(find.text('@admin00 • ID: admin00'), findsOneWidget);
     expect(find.text('Mobile Number'), findsOneWidget);
     expect(find.text('Campus'), findsOneWidget);
@@ -948,7 +951,7 @@ void main() {
     appThemeMode.value = ThemeMode.dark;
   });
 
-  testWidgets('User receives native push notifications (replacing in-app banner) when Admin dispatches team and resolves signal',
+  testWidgets('User status interface (Waiting -> On the way -> Resolved), resolved confirmation modal, and push notifications work end-to-end',
       (WidgetTester tester) async {
     DistressSyncService.resetUserFeedbackForSession();
     PushNotificationService.resetForTest();
@@ -961,12 +964,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify in-app feedback banner is not rendered
-    expect(find.text('Distress Signal Active'), findsNothing);
-    expect(find.text('FAST Team Dispatched!'), findsNothing);
-    expect(find.text('Emergency Signal Resolved'), findsNothing);
+    // Initially no status interface
+    expect(find.text('Waiting for F.A.S.T.'), findsNothing);
+    expect(find.text('F.A.S.T. is on the way'), findsNothing);
+    expect(find.text('F.A.S.T. resolved the issue.'), findsNothing);
 
-    // 1. User sends a distress signal -> no in-app banner & no admin push on user's own session
+    // 1. User sends a distress signal -> status shows "Waiting for F.A.S.T." & no admin push on user's own session
     await DistressSyncService.sendDistressSignal(
       studentId: currentStudent.studentId,
       studentName: currentStudent.fullName,
@@ -981,35 +984,65 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Distress Signal Active'), findsNothing);
+    expect(find.text('Waiting for F.A.S.T.'), findsOneWidget);
+    expect(find.text('SIGNAL SENT'), findsOneWidget);
     expect(
       PushNotificationService.testNotificationLog.where((n) => n.target == 'admin'),
       isEmpty,
     );
 
-    // 2. Admin taps DISPATCH TEAM -> User receives native DISPATCHED push notification
+    // 2. Admin taps DISPATCH TEAM -> status updates to "F.A.S.T. is on the way" + User push fires
     await DistressSyncService.dispatchDistressSignal(currentStudent.studentId);
     await tester.pumpAndSettle();
 
-    expect(find.text('FAST Team Dispatched!'), findsNothing); // Replaced in-app banner
+    expect(find.text('F.A.S.T. is on the way'), findsOneWidget);
+    expect(find.text('DISPATCHED'), findsOneWidget);
     final dispatchedNotifs = PushNotificationService.testNotificationLog
         .where((n) => n.target == 'user' && n.eventType == 'dispatched')
         .toList();
     expect(dispatchedNotifs.length, 1);
-    expect(dispatchedNotifs.first.title, 'FAST Team Dispatched!');
+    expect(dispatchedNotifs.first.title, 'F.A.S.T. is on the way');
     expect(dispatchedNotifs.first.body, contains('ROOM 107 COM LAB'));
 
-    // 3. Admin taps RESOLVE -> User receives native RESOLVED push notification
+    // 3. Admin taps RESOLVE -> status updates to "F.A.S.T. resolved the issue.",
+    //    confirmation dialog pops up, AND User push fires
     await DistressSyncService.resolveDistressSignal(currentStudent.studentId);
     await tester.pumpAndSettle();
 
-    expect(find.text('Emergency Signal Resolved'), findsNothing); // Replaced in-app banner
+    expect(find.text('F.A.S.T. resolved the issue.'), findsWidgets);
+    expect(find.byKey(const ValueKey('user_resolved_confirmation_dialog')), findsOneWidget);
+    expect(find.text('Confirm Resolution'), findsOneWidget);
+    expect(find.byKey(const ValueKey('confirm_resolved_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('still_need_help_btn')), findsOneWidget);
+
     final resolvedNotifs = PushNotificationService.testNotificationLog
         .where((n) => n.target == 'user' && n.eventType == 'resolved')
         .toList();
     expect(resolvedNotifs.length, 1);
-    expect(resolvedNotifs.first.title, 'Emergency Signal Resolved');
+    expect(resolvedNotifs.first.title, 'F.A.S.T. resolved the issue.');
     expect(resolvedNotifs.first.body, contains('ROOM 107 COM LAB'));
+
+    // 4. User confirms resolution -> dialog closes and status banner clears
+    await tester.tap(find.byKey(const ValueKey('confirm_resolved_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('user_resolved_confirmation_dialog')), findsNothing);
+    expect(find.text('F.A.S.T. resolved the issue.'), findsNothing);
+
+    // 5. Verify compact fallback status parsing (cross-device sync when distress_loc column is not yet added)
+    final compactParsed = DistressSignal.fromMap({
+      'id': '315',
+      'stud_id': 202413221,
+      'stud_name': 'Allyson Apolonio',
+      'stud_program': 'BSIT',
+      'user_role': 'STUDENT',
+      'stud_status': 'ACTIVE DISTRESS|0|ROOM 107 COM LAB',
+    });
+    expect(compactParsed.status, DistressStatus.active);
+    expect(compactParsed.userRole, 'STUDENT');
+    expect(compactParsed.roomName, 'ROOM 107 COM LAB');
+    expect(compactParsed.floor, 0);
+    expect(compactParsed.position.dx, closeTo(0.7195, 0.01));
   });
 
   testWidgets('Stakeholder options enforce Student (9-digit, Faculty (10-char VARCHAR + Departments), and Staff (10-char VARCHAR + Categories)',
@@ -1159,7 +1192,7 @@ void main() {
     expect(find.byKey(const ValueKey('stakeholder_student')), findsOneWidget);
     expect(find.byKey(const ValueKey('stakeholder_faculty')), findsOneWidget);
     expect(find.byKey(const ValueKey('stakeholder_staff')), findsOneWidget);
-    expect(find.text('• Student ID: 9 digits only'), findsOneWidget);
+    expect(find.text('• Student ID: 9 digits ONLY'), findsOneWidget);
     expect(find.text('Select Degree Program'), findsOneWidget);
     expect(find.text('Year Level'), findsOneWidget);
     expect(find.text('Student Username'), findsOneWidget);
@@ -1169,7 +1202,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('stakeholder_faculty')));
     await tester.pumpAndSettle();
     expect(find.text('• Faculty ID: up to 10 characters'), findsOneWidget);
-    expect(find.text('Enter Faculty ID (max 10)'), findsOneWidget);
+    expect(find.text('Enter Faculty ID (max 10 chars)'), findsOneWidget);
     expect(find.text('Select Department'), findsOneWidget);
     expect(find.text('Year Level'), findsNothing);
     expect(find.text('Faculty Username'), findsOneWidget);
@@ -1189,7 +1222,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('stakeholder_staff')));
     await tester.pumpAndSettle();
     expect(find.text('• Staff ID: up to 10 characters'), findsOneWidget);
-    expect(find.text('Enter Staff ID (max 10)'), findsOneWidget);
+    expect(find.text('Enter Staff ID (max 10 chars)'), findsOneWidget);
     expect(find.text('Select Staff Category'), findsOneWidget);
     expect(find.text('Year Level'), findsNothing);
     expect(find.text('Staff Username'), findsOneWidget);

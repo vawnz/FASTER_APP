@@ -11,6 +11,7 @@ import '../../widgets/resq_logo.dart';
 import 'terms_and_conditions_screen.dart';
 import '../home/home_screen.dart';
 import '../admin/admin_main_screen.dart';
+import '../admin/services/distress_sync_service.dart';
 
 class AuthSplashScreen extends StatefulWidget {
   final bool skipSplash;
@@ -423,6 +424,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
               userRole: isAdmin ? 'ADMIN' : currentStudent.userRole,
             ),
           );
+          unawaited(DistressSyncService.onSessionChanged());
 
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -636,6 +638,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
               userRole: currentStudent.userRole,
             ),
           );
+          unawaited(DistressSyncService.onSessionChanged());
 
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(

@@ -55,7 +55,7 @@ Future<void> fasterFirebaseBackgroundHandler(RemoteMessage message) async {
 /// - Windows desktop (Windows Toast Notifications with FASTER appLogoOverride icon)
 /// - iOS (UNUserNotificationCenter + FCM)
 class PushNotificationService {
-  static const String _androidChannelId = 'faster_emergency_alerts';
+  static const String _androidChannelId = 'faster_emergency_alerts_v2';
   static const String _androidChannelName = 'FASTER Emergency Alerts';
   static const String _androidChannelDescription =
       'Critical campus distress signals, responder dispatch updates, and resolution alerts.';
@@ -104,6 +104,11 @@ class PushNotificationService {
     return defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
         defaultTargetPlatform == TargetPlatform.macOS;
+  }
+
+  /// Clears delivered-event deduplication keys when switching accounts or logging in.
+  static void resetSessionDedupe() {
+    _deliveredEventKeys.clear();
   }
 
   /// Clears in-memory deduplication & test logs (used in automated tests and sign-out).
@@ -182,9 +187,10 @@ class PushNotificationService {
         );
       }
 
-      // Request permissions immediately on native platforms (Android/iOS/macOS).
+      // Request permissions on iOS/macOS immediately. On Android 13+, permissions are
+      // requested post-frame once the Activity is attached (HomePage / AdminMainScreen / Login).
       // On Web, browsers require a user gesture, so we request inside login/tap flows too.
-      if (!kIsWeb) {
+      if (!kIsWeb && defaultTargetPlatform != TargetPlatform.android) {
         await requestPermissions();
       }
     } catch (e) {
@@ -384,8 +390,11 @@ class PushNotificationService {
     final floorLabel = signal.floor == 0 ? 'Ground Floor' : 'Second Floor';
     final title = 'DISTRESS SIGNAL — $floorLabel';
     final body =
-        '${signal.studentName} needs help at ${signal.roomName} (${signal.program} • ${signal.reqTime}).';
-    final dedupeKey = 'admin:distress:${signal.id}:${signal.reqTime}';
+        '${signal.studentName} needs help at ${signal.roomName} (${signal.program}).';
+    final normId =
+        SupabaseService.toNumericDbId(signal.studentId)?.toString() ??
+            signal.studentId.trim();
+    final dedupeKey = 'admin:distress:$normId:${signal.reqTime}';
 
     await showNativeNotification(
       title: title,
@@ -413,10 +422,12 @@ class PushNotificationService {
     required String reqTime,
   }) async {
     final floorLabel = floor == 0 ? 'Ground Floor' : 'Second Floor';
-    const title = 'FAST Team Dispatched!';
+    const title = 'F.A.S.T. is on the way';
     final body =
-        'Responders are on the way to $roomName ($floorLabel). Stay calm and remain in place.';
-    final dedupeKey = 'user:dispatched:$studentId:$reqTime';
+        'Responders have been dispatched to $roomName ($floorLabel). Stay calm and remain in place.';
+    final normId =
+        SupabaseService.toNumericDbId(studentId)?.toString() ?? studentId.trim();
+    final dedupeKey = 'user:dispatched:$normId:$reqTime';
 
     await showNativeNotification(
       title: title,
@@ -443,10 +454,12 @@ class PushNotificationService {
     required String reqTime,
   }) async {
     final floorLabel = floor == 0 ? 'Ground Floor' : 'Second Floor';
-    const title = 'Emergency Signal Resolved';
+    const title = 'F.A.S.T. resolved the issue.';
     final body =
-        'Your distress signal at $roomName ($floorLabel) has been marked as resolved by FAST Officers.';
-    final dedupeKey = 'user:resolved:$studentId:$reqTime';
+        'Your distress signal at $roomName ($floorLabel) has been marked as resolved by F.A.S.T. Officers. Open FASTER to confirm.';
+    final normId =
+        SupabaseService.toNumericDbId(studentId)?.toString() ?? studentId.trim();
+    final dedupeKey = 'user:resolved:$normId:$reqTime';
 
     await showNativeNotification(
       title: title,
@@ -460,7 +473,7 @@ class PushNotificationService {
         'roomName': roomName,
         'floor': floor,
       }),
-      urgent: false,
+      urgent: true,
     );
   }
 
@@ -541,6 +554,18 @@ class PushNotificationService {
     }
 
     try {
+      // On Android 13+, ensure runtime notification permission is granted before showing
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final androidPlugin = _plugin
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
+        final enabled = await androidPlugin?.areNotificationsEnabled();
+        if (enabled == false) {
+          await androidPlugin?.requestNotificationsPermission();
+        }
+      }
+
       // On Web, verify permission & gracefully ask if not yet granted
       if (kIsWeb) {
         final webPlugin = _plugin
@@ -572,7 +597,44 @@ class PushNotificationService {
         payload: payload,
       );
     } catch (e) {
-      debugPrint('[FASTER Push] Native notification display notice: $e');
+      debugPrint('[FASTER Push] Primary display failed ($e); trying safe fallback');
+      try {
+        // Fallback without largeIcon in case an OEM Android build strips or rejects the large drawable
+        final fallbackDetails = NotificationDetails(
+          android: AndroidNotificationDetails(
+            _androidChannelId,
+            _androidChannelName,
+            channelDescription: _androidChannelDescription,
+            icon: '@drawable/ic_faster_notification',
+            color: const Color(0xFFDF0D18),
+            importance: Importance.max,
+            priority: Priority.max,
+            playSound: true,
+            enableVibration: true,
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBanner: true,
+            presentList: true,
+            presentSound: true,
+          ),
+          macOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBanner: true,
+            presentList: true,
+            presentSound: true,
+          ),
+        );
+        await _plugin.show(
+          id: id,
+          title: title,
+          body: body,
+          notificationDetails: fallbackDetails,
+          payload: payload,
+        );
+      } catch (fbErr) {
+        debugPrint('[FASTER Push] Fallback notification display notice: $fbErr');
+      }
     }
   }
 
@@ -587,8 +649,8 @@ class PushNotificationService {
       icon: '@drawable/ic_faster_notification',
       largeIcon: const DrawableResourceAndroidBitmap('ic_faster_logo'),
       color: const Color(0xFFDF0D18),
-      importance: urgent ? Importance.max : Importance.high,
-      priority: urgent ? Priority.high : Priority.defaultPriority,
+      importance: Importance.max,
+      priority: Priority.max,
       playSound: true,
       enableVibration: true,
       enableLights: true,

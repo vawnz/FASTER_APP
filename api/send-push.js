@@ -158,7 +158,7 @@ module.exports = async function handler(req, res) {
           android: {
             priority: 'HIGH',
             notification: {
-              channel_id: 'faster_emergency_alerts',
+              channel_id: 'faster_emergency_alerts_v2',
               icon: 'ic_faster_notification',
               color: '#DF0D18',
               sound: 'default',

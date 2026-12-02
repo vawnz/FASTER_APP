@@ -24,7 +24,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     super.initState();
     _selectedTab = widget.initialTab;
     DistressSyncService.initialize();
-    PushNotificationService.requestPermissions();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      PushNotificationService.requestPermissions();
+    });
   }
 
   @override

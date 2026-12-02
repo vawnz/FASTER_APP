@@ -846,7 +846,10 @@ class SupabaseService {
         debugPrint('[FASTER] Notice writing to user_request: $e');
       }
 
-      // 3. Upsert into fast_stud_record with clean separated `user_role` and `distress_loc`
+      // 3. Persist into fast_stud_record with clean separated `user_role` and `distress_loc`.
+      //    Uses an adaptive column-stripping writer (update existing row or insert new row) so
+      //    cross-device sync ALWAYS succeeds even if optional columns (`distress_loc`, `room_name`,
+      //    `floor`) have not yet been migrated in live Supabase.
       final distressLocPayload = jsonEncode({
         'floor': floor,
         'room': roomName,
@@ -856,7 +859,13 @@ class SupabaseService {
         'phone': phoneNumber,
       });
 
-      final recordPayload = {
+      final String compactFallbackStatus = _buildCompactDistressStatus(
+        prefix: 'ACTIVE DISTRESS',
+        floor: floor,
+        roomName: roomName,
+      );
+
+      final Map<String, dynamic> recordPayload = {
         'stud_id': safeId,
         'stud_name': studentName.length > 90 ? studentName.substring(0, 90) : studentName,
         'stud_program': programToCode(program),
@@ -870,31 +879,125 @@ class SupabaseService {
         'stud_reqtime': DateTime.now().toIso8601String(),
       };
 
-      try {
-        await cli.from('fast_stud_record').upsert(recordPayload, onConflict: 'stud_id');
-      } catch (e) {
-        final errStr = e.toString();
-        if (errStr.contains('distress_loc') || errStr.contains('PGRST204')) {
-          // Graceful fallback if the `distress_loc` column has not been added in Supabase yet
-          final fallbackPayload = Map<String, dynamic>.from(recordPayload)
-            ..remove('distress_loc');
-          try {
-            await cli.from('fast_stud_record').upsert(fallbackPayload, onConflict: 'stud_id');
-          } catch (fbErr) {
-            debugPrint('[FASTER] Fallback upsert fast_stud_record notice: $fbErr');
-          }
-        } else {
-          debugPrint('[FASTER] Upsert notice, falling back to direct update: $e');
-          try {
-            await cli.from('fast_stud_record').update(recordPayload).eq('stud_id', safeId);
-          } catch (uErr) {
-            debugPrint('[FASTER] Direct update fast_stud_record notice: $uErr');
-          }
-        }
-      }
+      await _writeDistressRecordResilient(
+        cli: cli,
+        safeId: safeId,
+        payload: recordPayload,
+        compactFallbackStatus: compactFallbackStatus,
+      );
     }
 
     return true;
+  }
+
+  /// Packs floor & room into `stud_status` (<= 48 chars) ONLY when the live Supabase
+  /// `fast_stud_record` table does not yet have `distress_loc` or `room_name` columns,
+  /// keeping `user_role` strictly clean (`STUDENT`/`FACULTY`/`STAFF`) while still syncing
+  /// exact room & floor across Android/Web/Desktop devices immediately.
+  static String _buildCompactDistressStatus({
+    required String prefix,
+    required int floor,
+    required String roomName,
+  }) {
+    final cleanRoom = roomName.replaceAll('|', ' ').trim();
+    final header = '$prefix|$floor|';
+    final maxRoomLen = 48 - header.length;
+    if (maxRoomLen <= 0 || cleanRoom.isEmpty) return prefix;
+    final trimmedRoom = cleanRoom.length > maxRoomLen
+        ? cleanRoom.substring(0, maxRoomLen).trim()
+        : cleanRoom;
+    return '$header$trimmedRoom';
+  }
+
+  /// Writes/updates a `fast_stud_record` row for [safeId] without requiring a UNIQUE constraint
+  /// on `stud_id`, dynamically stripping any unmigrated optional columns (`distress_loc`,
+  /// `room_name`, `floor`) if PostgREST returns PGRST204.
+  static Future<void> _writeDistressRecordResilient({
+    required SupabaseClient cli,
+    required int safeId,
+    required Map<String, dynamic> payload,
+    required String compactFallbackStatus,
+  }) async {
+    int? existingRowId;
+    try {
+      final existingRow = await cli
+          .from('fast_stud_record')
+          .select('id')
+          .eq('stud_id', safeId)
+          .order('id', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (existingRow != null && existingRow['id'] != null) {
+        existingRowId = int.tryParse(existingRow['id'].toString());
+      }
+    } catch (e) {
+      debugPrint('[FASTER] fast_stud_record lookup notice: $e');
+    }
+
+    final workingPayload = Map<String, dynamic>.from(payload);
+    const optionalCols = ['distress_loc', 'room_name', 'floor'];
+
+    for (int attempt = 0; attempt < 5; attempt++) {
+      // If neither distress_loc nor room_name is available in the live DB schema,
+      // encode compact location inside stud_status so cross-device Admin beacons still show room/floor.
+      if (!workingPayload.containsKey('distress_loc') &&
+          !workingPayload.containsKey('room_name')) {
+        workingPayload['stud_status'] = compactFallbackStatus;
+      }
+
+      try {
+        if (existingRowId != null) {
+          final updatePayload = Map<String, dynamic>.from(workingPayload)
+            ..remove('stud_id');
+          await cli
+              .from('fast_stud_record')
+              .update(updatePayload)
+              .eq('id', existingRowId);
+        } else {
+          await cli.from('fast_stud_record').insert(workingPayload);
+        }
+        return;
+      } catch (e) {
+        final errStr = e.toString();
+        bool stripped = false;
+        if (errStr.contains('PGRST204') || errStr.contains('schema cache') || errStr.contains('42703')) {
+          for (final col in optionalCols) {
+            if (workingPayload.containsKey(col) && errStr.contains(col)) {
+              workingPayload.remove(col);
+              stripped = true;
+            }
+          }
+          // If PostgREST didn't name which optional column failed, strip all optional columns at once
+          if (!stripped) {
+            for (final col in optionalCols) {
+              if (workingPayload.remove(col) != null) {
+                stripped = true;
+              }
+            }
+          }
+        }
+        if (stripped) {
+          debugPrint('[FASTER] Retrying fast_stud_record write after adapting columns: $errStr');
+          continue;
+        }
+        // If insert collided with a unique constraint on stud_id, fall back to direct update by stud_id
+        if (existingRowId == null && (errStr.contains('23505') || errStr.toLowerCase().contains('duplicate'))) {
+          try {
+            final updatePayload = Map<String, dynamic>.from(workingPayload)
+              ..remove('stud_id');
+            await cli
+                .from('fast_stud_record')
+                .update(updatePayload)
+                .eq('stud_id', safeId);
+            return;
+          } catch (uErr) {
+            debugPrint('[FASTER] Duplicate fallback update error: $uErr');
+          }
+        }
+        debugPrint('[FASTER] fast_stud_record write error: $e');
+        return;
+      }
+    }
   }
 
   /// Converts any stakeholder ID (9-digit Student ID or up-to-10-char Faculty/Staff VARCHAR)
@@ -921,22 +1024,32 @@ class SupabaseService {
   static Future<bool> dispatchDistressSignal({
     required String studentId,
     String? signalId,
+    String? roomName,
+    int? floor,
   }) async {
     final cli = client;
     if (isConfigured && cli != null) {
       final int? idNum = toNumericDbId(studentId);
+      final String dispatchedStatus =
+          (roomName != null && roomName.isNotEmpty && roomName != 'Campus Grounds' && floor != null)
+              ? _buildCompactDistressStatus(
+                  prefix: 'DISPATCHED',
+                  floor: floor,
+                  roomName: roomName,
+                )
+              : 'DISPATCHED';
       try {
         if (signalId != null && int.tryParse(signalId) != null) {
           await cli
               .from('fast_stud_record')
-              .update({'stud_status': 'DISPATCHED'})
+              .update({'stud_status': dispatchedStatus})
               .eq('id', int.parse(signalId));
         }
 
         if (idNum != null) {
           await cli
               .from('fast_stud_record')
-              .update({'stud_status': 'DISPATCHED'})
+              .update({'stud_status': dispatchedStatus})
               .eq('stud_id', idNum);
           await cli
               .from('fast_stud_info')
@@ -1017,12 +1130,16 @@ class SupabaseService {
           .select()
           .eq('stud_id', idNum)
           .order('stud_reqtime', ascending: false)
+          .order('id', ascending: false)
           .limit(1)
           .maybeSingle();
       if (row == null) return null;
-      final statusStr = (row['stud_status'] ?? '').toString().toUpperCase();
-      // Ignore plain initial 'INACTIVE' or non-emergency registration rows
-      if (statusStr == 'INACTIVE' || statusStr.isEmpty) return null;
+      final statusStr = (row['stud_status'] ?? '').toString().trim().toUpperCase();
+      // Ignore plain initial 'INACTIVE' / 'ACTIVE' registration rows (only real emergency lifecycle rows)
+      final isEmergencyLifecycle = statusStr.contains('DISTRESS') ||
+          statusStr.contains('DISPATCH') ||
+          statusStr.contains('RESOLVE');
+      if (!isEmergencyLifecycle) return null;
       return DistressSignal.fromMap(Map<String, dynamic>.from(row));
     } catch (e) {
       debugPrint('[FASTER] Notice fetching user latest distress status: $e');
@@ -1030,7 +1147,7 @@ class SupabaseService {
     }
   }
 
-  /// Fetches active and dispatched distress signals
+  /// Fetches active and dispatched distress signals (excludes plain ACTIVE/INACTIVE account rows)
   static Future<List<DistressSignal>> fetchActiveDistressSignals() async {
     final cli = client;
     if (!isConfigured || cli == null) {
@@ -1044,8 +1161,9 @@ class SupabaseService {
       final List<dynamic> records = await cli
           .from('fast_stud_record')
           .select()
-          .or('stud_status.ilike.%ACTIVE%,stud_status.ilike.%DISPATCH%')
-          .order('stud_reqtime', ascending: false);
+          .or('stud_status.ilike.%DISTRESS%,stud_status.ilike.%DISPATCH%')
+          .order('stud_reqtime', ascending: false)
+          .order('id', ascending: false);
 
       for (final r in records) {
         final signal = DistressSignal.fromMap(Map<String, dynamic>.from(r as Map));
