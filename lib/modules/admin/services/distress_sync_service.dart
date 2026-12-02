@@ -81,11 +81,17 @@ class DistressSyncService {
     required double posY,
     required String emergencyType,
     String section = 'Section A',
+    String? userRole,
   }) async {
     final now = DateTime.now();
     final String signalId = 'DS-${now.millisecondsSinceEpoch}';
     final String formattedTime =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final String resolvedRole = (userRole != null && userRole.trim().isNotEmpty)
+        ? userRole.trim().toUpperCase()
+        : (currentStudent.userRole.trim().isNotEmpty
+            ? currentStudent.userRole.trim().toUpperCase()
+            : 'STUDENT');
 
     final distress = DistressSignal(
       id: signalId,
@@ -101,6 +107,7 @@ class DistressSyncService {
       urgency: DistressUrgency.critical,
       status: DistressStatus.active,
       reqTime: formattedTime,
+      userRole: resolvedRole,
       timestamp: now,
     );
 
@@ -173,6 +180,7 @@ class DistressSyncService {
         posY: posY,
         emergencyType: emergencyType,
         section: section,
+        userRole: resolvedRole,
       );
       await refresh();
     } catch (e) {

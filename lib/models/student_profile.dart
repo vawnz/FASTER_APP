@@ -32,20 +32,20 @@ extension StakeholderTypeMeta on StakeholderType {
       case StakeholderType.student:
         return 'Enter Student ID (e.g. 202601234)';
       case StakeholderType.faculty:
-        return 'Enter Faculty ID (10 chars)';
+        return 'Enter Faculty ID (max 10 chars)';
       case StakeholderType.staff:
-        return 'Enter Staff ID (10 chars)';
+        return 'Enter Staff ID (max 10 chars)';
     }
   }
 
   String get idConstraintNote {
     switch (this) {
       case StakeholderType.student:
-        return 'Student ID: 9 digits only (BIGINT)';
+        return 'Student ID: 9 digits ONLY';
       case StakeholderType.faculty:
-        return 'Faculty ID: 10 characters (VARCHAR)';
+        return 'Faculty ID: up to 10 characters';
       case StakeholderType.staff:
-        return 'Staff ID: 10 characters (VARCHAR)';
+        return 'Staff ID: up to 10 characters';
     }
   }
 
@@ -97,8 +97,11 @@ extension StakeholderTypeMeta on StakeholderType {
         return 'Student ID must be exactly 9 digits (BIGINT).';
       }
     } else {
-      if (!RegExp(r'^[A-Za-z0-9_-]{10}$').hasMatch(trimmed)) {
-        return '$label ID must be exactly 10 characters (VARCHAR, no spaces).';
+      if (trimmed.length > 10) {
+        return '$label ID must be at most 10 characters (VARCHAR).';
+      }
+      if (!RegExp(r'^[A-Za-z0-9_-]{1,10}$').hasMatch(trimmed)) {
+        return '$label ID must be 1–10 characters (letters, numbers, - or _).';
       }
     }
     return null;

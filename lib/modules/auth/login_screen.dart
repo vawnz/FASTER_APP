@@ -167,7 +167,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
       // 1. Student ID or Username
       final idOrUser = _loginIdentifierController.text.trim();
       if (idOrUser.isEmpty) {
-        _loginIdentifierError = 'Please enter your Student ID or Username.';
+        _loginIdentifierError = 'Please enter your ID (Student, Faculty, Staff), Username, or Email.';
         isValid = false;
       } else if (idOrUser.length < 3) {
         _loginIdentifierError = 'Must be at least 3 characters.';
@@ -938,7 +938,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                   _buildStakeholderSelector(),
                                   const SizedBox(height: 10),
 
-                                  // 1. Stakeholder ID (Student: 9 digits BIGINT | Instructor/Faculty: 10 chars VARCHAR)
+                                  // 1. Stakeholder ID (Student: 9 digits | Instructor/Faculty: 10 chars)
                                   _buildTextField(
                                     controller: _signUpStudentIDController,
                                     hintText: _selectedStakeholder.idHint,

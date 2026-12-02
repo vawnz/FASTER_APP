@@ -1012,20 +1012,61 @@ void main() {
     expect(resolvedNotifs.first.body, contains('ROOM 107 COM LAB'));
   });
 
-  testWidgets('Stakeholder options enforce Student (9-digit BIGINT), Faculty (10-char VARCHAR + Departments), and Staff (10-char VARCHAR + Categories)',
+  testWidgets('Stakeholder options enforce Student (9-digit, Faculty (10-char VARCHAR + Departments), and Staff (10-char VARCHAR + Categories)',
       (WidgetTester tester) async {
     // Unit-level constraint verification
     expect(StakeholderType.student.validateId('20260123'), isNotNull); // 8 digits rejected
     expect(StakeholderType.student.validateId('2026012345'), isNotNull); // 10 digits rejected
     expect(StakeholderType.student.validateId('20260123A'), isNotNull); // non-numeric rejected
-    expect(StakeholderType.student.validateId('202601234'), isNull); // 9 digits BIGINT valid
+    expect(StakeholderType.student.validateId('202601234'), isNull); // 9 digits
 
-    expect(StakeholderType.faculty.validateId('FAC202601'), isNotNull); // 9 chars rejected
-    expect(StakeholderType.faculty.validateId('FAC 202601'), isNotNull); // spaces rejected
-    expect(StakeholderType.faculty.validateId('FAC2026001'), isNull); // 10 chars VARCHAR valid
+    // Faculty & Staff IDs allow 1..10 characters (10 max, no spaces)
+    expect(StakeholderType.faculty.validateId(''), isNotNull); // empty rejected
+    expect(StakeholderType.faculty.validateId('FAC 2026'), isNotNull); // spaces rejected
+    expect(StakeholderType.faculty.validateId('FAC20260011'), isNotNull); // 11 chars (> max 10) rejected
+    expect(StakeholderType.faculty.validateId('FAC01'), isNull); // 5 chars valid
+    expect(StakeholderType.faculty.validateId('123456'), isNull); // 6 digits valid
+    expect(StakeholderType.faculty.validateId('FAC2026001'), isNull); // 10 chars (max) valid
 
-    expect(StakeholderType.staff.validateId('STF202601'), isNotNull); // 9 chars rejected
-    expect(StakeholderType.staff.validateId('STF2026001'), isNull); // 10 chars VARCHAR valid
+    expect(StakeholderType.staff.validateId('STF20260011'), isNotNull); // 11 chars (> max 10) rejected
+    expect(StakeholderType.staff.validateId('STF01'), isNull); // 5 chars valid
+    expect(StakeholderType.staff.validateId('STF2026001'), isNull); // 10 chars (max) valid
+
+    // Verify toNumericDbId NEVER exceeds PostgreSQL 32-bit INTEGER max (2,147,483,647)
+    for (final testId in ['202601234', 'FAC01', 'FAC2026001', 'STF-99', '9876543210']) {
+      final dbId = SupabaseService.toNumericDbId(testId);
+      expect(dbId, isNotNull);
+      expect(dbId! <= 2147483647, isTrue, reason: '$testId produced $dbId (> int32 max)');
+      expect(dbId > 0, isTrue);
+    }
+
+    // Verify DistressSignal & EmergencyHistoryRecord parse separated `user_role` and `distress_loc`
+    final parsedSignal = DistressSignal.fromMap({
+      'id': '42',
+      'stud_id': 1234567890,
+      'stud_name': 'Elena M. Reyes',
+      'stud_program': 'IT/ CS',
+      'stud_yrlevel': 'Faculty',
+      'user_role': 'FACULTY',
+      'distress_loc': '{"floor":1,"room":"LIBRARY","x":0.27,"y":0.44,"type":"Medical","phone":"09123456789"}',
+      'stud_status': 'ACTIVE DISTRESS',
+    });
+    expect(parsedSignal.userRole, 'FACULTY');
+    expect(parsedSignal.roomName, 'LIBRARY');
+    expect(parsedSignal.floor, 1);
+    expect(parsedSignal.position.dx, closeTo(0.27, 0.001));
+
+    final parsedHistory = EmergencyHistoryRecord.fromMap({
+      'id': '42',
+      'stud_id': 1234567890,
+      'stud_name': 'Elena M. Reyes',
+      'user_role': 'FACULTY',
+      'distress_loc': '{"floor":1,"room":"LIBRARY","x":0.27,"y":0.44,"type":"Medical"}',
+      'stud_status': 'RESOLVED',
+    });
+    expect(parsedHistory.roomName, 'LIBRARY');
+    expect(parsedHistory.floor, 1);
+    expect(parsedHistory.emergencyCategory, 'Medical');
 
     // Verify exact Department & Staff Category lists
     expect(
@@ -1118,7 +1159,7 @@ void main() {
     expect(find.byKey(const ValueKey('stakeholder_student')), findsOneWidget);
     expect(find.byKey(const ValueKey('stakeholder_faculty')), findsOneWidget);
     expect(find.byKey(const ValueKey('stakeholder_staff')), findsOneWidget);
-    expect(find.text('• Student ID: 9 digits only (BIGINT)'), findsOneWidget);
+    expect(find.text('• Student ID: 9 digits only'), findsOneWidget);
     expect(find.text('Select Degree Program'), findsOneWidget);
     expect(find.text('Year Level'), findsOneWidget);
     expect(find.text('Student Username'), findsOneWidget);
@@ -1127,8 +1168,8 @@ void main() {
     // Switch to Faculty -> Departments dropdown & Faculty credentials labels
     await tester.tap(find.byKey(const ValueKey('stakeholder_faculty')));
     await tester.pumpAndSettle();
-    expect(find.text('• Faculty ID: 10 characters (VARCHAR)'), findsOneWidget);
-    expect(find.text('Enter Faculty ID (10 chars)'), findsOneWidget);
+    expect(find.text('• Faculty ID: up to 10 characters'), findsOneWidget);
+    expect(find.text('Enter Faculty ID (max 10)'), findsOneWidget);
     expect(find.text('Select Department'), findsOneWidget);
     expect(find.text('Year Level'), findsNothing);
     expect(find.text('Faculty Username'), findsOneWidget);
@@ -1147,8 +1188,8 @@ void main() {
     // Switch to Staff -> Staff Categories dropdown & Staff credentials labels
     await tester.tap(find.byKey(const ValueKey('stakeholder_staff')));
     await tester.pumpAndSettle();
-    expect(find.text('• Staff ID: 10 characters (VARCHAR)'), findsOneWidget);
-    expect(find.text('Enter Staff ID (10 chars)'), findsOneWidget);
+    expect(find.text('• Staff ID: up to 10 characters'), findsOneWidget);
+    expect(find.text('Enter Staff ID (max 10)'), findsOneWidget);
     expect(find.text('Select Staff Category'), findsOneWidget);
     expect(find.text('Year Level'), findsNothing);
     expect(find.text('Staff Username'), findsOneWidget);

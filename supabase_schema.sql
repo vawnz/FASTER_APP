@@ -28,6 +28,7 @@ ALTER TABLE public.fast_stud_info ADD COLUMN IF NOT EXISTS user_role VARCHAR(20)
 ALTER TABLE public.fast_stud_info ADD COLUMN IF NOT EXISTS is_distress BOOLEAN DEFAULT FALSE;
 
 -- 2. Distress Records Table (fast_stud_record)
+-- Separates `user_role` (STUDENT / FACULTY / STAFF) from `distress_loc` (where the distress signal was sent).
 CREATE TABLE IF NOT EXISTS public.fast_stud_record (
     id BIGSERIAL PRIMARY KEY,
     stud_id BIGINT NOT NULL,
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS public.fast_stud_record (
     stud_program VARCHAR(50),
     stud_yrlevel VARCHAR(20),
     stud_section VARCHAR(20),
-    user_role TEXT,
+    user_role VARCHAR(20) DEFAULT 'STUDENT',
+    distress_loc TEXT,
     stud_status VARCHAR(50) DEFAULT 'ACTIVE DISTRESS',
     room_name VARCHAR(100),
     floor INT DEFAULT 0,
@@ -44,10 +46,25 @@ CREATE TABLE IF NOT EXISTS public.fast_stud_record (
 
 -- Ensure all columns exist on fast_stud_record if previously created
 ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS stud_status VARCHAR(50) DEFAULT 'ACTIVE DISTRESS';
-ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS user_role TEXT;
+ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS user_role VARCHAR(20) DEFAULT 'STUDENT';
+ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS distress_loc TEXT;
 ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS room_name VARCHAR(100);
 ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS floor INT DEFAULT 0;
 ALTER TABLE public.fast_stud_record ADD COLUMN IF NOT EXISTS stud_reqtime TIMESTAMPTZ DEFAULT NOW();
+
+-- Migrate any legacy JSON location payloads out of `user_role` into `distress_loc`
+-- and restore `user_role` to the user's clean role (STUDENT / FACULTY / STAFF).
+UPDATE public.fast_stud_record r
+SET
+    distress_loc = CASE
+        WHEN r.distress_loc IS NULL AND r.user_role LIKE '{%}' THEN r.user_role
+        ELSE r.distress_loc
+    END,
+    user_role = COALESCE(
+        (SELECT i.user_role FROM public.fast_stud_info i WHERE i.stud_id = r.stud_id LIMIT 1),
+        CASE WHEN r.user_role LIKE '{%}' THEN 'STUDENT' ELSE COALESCE(NULLIF(TRIM(r.user_role), ''), 'STUDENT') END
+    )
+WHERE r.user_role LIKE '{%}' OR r.user_role IS NULL;
 
 -- 3. Emergency Request Log (user_request)
 CREATE TABLE IF NOT EXISTS public.user_request (
@@ -79,11 +96,11 @@ ALTER TABLE public.fast_stud_email
     ADD CONSTRAINT fast_stud_email_stud_email_check
     CHECK (LOWER(stud_email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$');
 
--- 3c. Separate Stakeholder Table for Faculty & Staff (10-character VARCHAR IDs)
--- Preserves fast_stud_info (9-digit BIGINT) while storing native 10-char VARCHAR IDs and any valid email.
+-- 3c. Separate Stakeholder Table for Faculty & Staff (up to 10-character VARCHAR IDs)
+-- Preserves fast_stud_info while storing native up-to-10-char VARCHAR IDs and any valid email.
 CREATE TABLE IF NOT EXISTS public.fast_stakeholder_info (
     stakeholder_id VARCHAR(10) PRIMARY KEY
-        CHECK (CHAR_LENGTH(stakeholder_id) = 10),
+        CHECK (CHAR_LENGTH(stakeholder_id) BETWEEN 1 AND 10),
     stud_id_ref BIGINT UNIQUE REFERENCES public.fast_stud_info(stud_id) ON DELETE CASCADE,
     stakeholder_type VARCHAR(20) NOT NULL
         CHECK (stakeholder_type IN ('FACULTY', 'STAFF')),
@@ -96,6 +113,11 @@ CREATE TABLE IF NOT EXISTS public.fast_stakeholder_info (
         CHECK (LOWER(email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.fast_stakeholder_info DROP CONSTRAINT IF EXISTS fast_stakeholder_info_stakeholder_id_check;
+ALTER TABLE public.fast_stakeholder_info
+    ADD CONSTRAINT fast_stakeholder_info_stakeholder_id_check
+    CHECK (CHAR_LENGTH(stakeholder_id) BETWEEN 1 AND 10);
 
 ALTER TABLE public.fast_stakeholder_info DROP CONSTRAINT IF EXISTS fast_stakeholder_info_email_check;
 ALTER TABLE public.fast_stakeholder_info

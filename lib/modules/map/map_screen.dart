@@ -154,6 +154,7 @@ class _MapHomePageState extends State<MapHomePage> {
                             posY: selectedLocation?.dy ?? 0.5,
                             emergencyType: 'Emergency Distress Call',
                             section: currentStudent.section,
+                            userRole: currentStudent.userRole,
                           );
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(

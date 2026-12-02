@@ -289,12 +289,12 @@ class SupabaseService {
     final cli = client;
     if (isConfigured && cli != null) {
       try {
-        int? idNum = int.tryParse(cleanId);
+        int? idNum;
         String matchedEmail = '';
         String? resolvedStakeholderId;
         String? resolvedStakeholderRole;
 
-        // If user entered a CvSU email, resolve stud_id from the separate fast_stud_email table
+        // If user entered an email, resolve stud_id from the separate fast_stud_email table
         if (cleanId.contains('@')) {
           final lowerEmail = cleanId.toLowerCase();
           try {
@@ -310,22 +310,24 @@ class SupabaseService {
           } catch (e) {
             debugPrint('[FASTER] fast_stud_email lookup notice: $e');
           }
-        } else if (idNum == null && cleanId.length == 10) {
-          // Check separate fast_stakeholder_info table for 10-char VARCHAR Instructor/Faculty ID
-          try {
-            final stakeRow = await cli
-                .from('fast_stakeholder_info')
-                .select('stud_id_ref, stakeholder_id, stakeholder_type, email')
-                .eq('stakeholder_id', cleanId)
-                .maybeSingle();
-            if (stakeRow != null) {
-              idNum = int.tryParse(stakeRow['stud_id_ref']?.toString() ?? '');
-              resolvedStakeholderId = stakeRow['stakeholder_id']?.toString();
-              resolvedStakeholderRole = stakeRow['stakeholder_type']?.toString();
-              matchedEmail = stakeRow['email']?.toString() ?? matchedEmail;
+        } else {
+          // Check separate fast_stakeholder_info table for Faculty/Staff VARCHAR ID (up to 10 chars)
+          if (cleanId.length <= 10) {
+            try {
+              final stakeRow = await cli
+                  .from('fast_stakeholder_info')
+                  .select('stud_id_ref, stakeholder_id, stakeholder_type, email')
+                  .eq('stakeholder_id', cleanId)
+                  .maybeSingle();
+              if (stakeRow != null) {
+                idNum = int.tryParse(stakeRow['stud_id_ref']?.toString() ?? '');
+                resolvedStakeholderId = stakeRow['stakeholder_id']?.toString();
+                resolvedStakeholderRole = stakeRow['stakeholder_type']?.toString();
+                matchedEmail = stakeRow['email']?.toString() ?? matchedEmail;
+              }
+            } catch (e) {
+              debugPrint('[FASTER] fast_stakeholder_info lookup notice: $e');
             }
-          } catch (e) {
-            debugPrint('[FASTER] fast_stakeholder_info lookup notice: $e');
           }
           idNum ??= toNumericDbId(cleanId);
         }
@@ -782,17 +784,22 @@ class SupabaseService {
     required double posY,
     required String emergencyType,
     String section = 'Section A',
+    String userRole = 'STUDENT',
   }) async {
     final cli = client;
     if (isConfigured && cli != null) {
       final int? idNum = toNumericDbId(studentId);
       final int safeId = idNum ?? 202601234;
+      String cleanRole = userRole.trim().toUpperCase();
+      if (cleanRole.isEmpty || cleanRole.startsWith('{')) {
+        cleanRole = 'STUDENT';
+      }
 
-      // 1. Ensure student exists in fast_stud_info to prevent foreign key error 23503
+      // 1. Ensure user exists in fast_stud_info to prevent foreign key error 23503
       try {
         final existing = await cli
             .from('fast_stud_info')
-            .select('stud_id')
+            .select('stud_id, user_role')
             .eq('stud_id', safeId)
             .maybeSingle();
 
@@ -811,10 +818,14 @@ class SupabaseService {
             'stud_yrlevel': yearLevel,
             'stud_section': sectionToDb(section),
             'stud_phoneno': phoneNumber.length > 30 ? phoneNumber.substring(0, 30) : phoneNumber,
-            'user_role': 'STUDENT',
+            'user_role': cleanRole,
             'is_distress': true,
           });
         } else {
+          final dbRole = existing['user_role']?.toString().trim().toUpperCase() ?? '';
+          if (dbRole.isNotEmpty && !dbRole.startsWith('{')) {
+            cleanRole = dbRole;
+          }
           await cli.from('fast_stud_info').update({
             'is_distress': true,
             'stud_status': 'ACTIVE DISTRESS',
@@ -835,8 +846,8 @@ class SupabaseService {
         debugPrint('[FASTER] Notice writing to user_request: $e');
       }
 
-      // 3. Upsert into fast_stud_record (handles unique constraint on stud_id)
-      final meta = jsonEncode({
+      // 3. Upsert into fast_stud_record with clean separated `user_role` and `distress_loc`
+      final distressLocPayload = jsonEncode({
         'floor': floor,
         'room': roomName,
         'x': posX,
@@ -851,7 +862,8 @@ class SupabaseService {
         'stud_program': programToCode(program),
         'stud_yrlevel': yearLevel,
         'stud_section': sectionToDb(section),
-        'user_role': meta,
+        'user_role': cleanRole,
+        'distress_loc': distressLocPayload,
         'stud_status': 'ACTIVE DISTRESS',
         'room_name': roomName,
         'floor': floor,
@@ -861,11 +873,23 @@ class SupabaseService {
       try {
         await cli.from('fast_stud_record').upsert(recordPayload, onConflict: 'stud_id');
       } catch (e) {
-        debugPrint('[FASTER] Upsert notice, falling back to direct update: $e');
-        try {
-          await cli.from('fast_stud_record').update(recordPayload).eq('stud_id', safeId);
-        } catch (uErr) {
-          debugPrint('[FASTER] Direct update fast_stud_record notice: $uErr');
+        final errStr = e.toString();
+        if (errStr.contains('distress_loc') || errStr.contains('PGRST204')) {
+          // Graceful fallback if the `distress_loc` column has not been added in Supabase yet
+          final fallbackPayload = Map<String, dynamic>.from(recordPayload)
+            ..remove('distress_loc');
+          try {
+            await cli.from('fast_stud_record').upsert(fallbackPayload, onConflict: 'stud_id');
+          } catch (fbErr) {
+            debugPrint('[FASTER] Fallback upsert fast_stud_record notice: $fbErr');
+          }
+        } else {
+          debugPrint('[FASTER] Upsert notice, falling back to direct update: $e');
+          try {
+            await cli.from('fast_stud_record').update(recordPayload).eq('stud_id', safeId);
+          } catch (uErr) {
+            debugPrint('[FASTER] Direct update fast_stud_record notice: $uErr');
+          }
         }
       }
     }
@@ -873,20 +897,24 @@ class SupabaseService {
     return true;
   }
 
-  /// Converts any stakeholder ID (9-digit Student BIGINT or 10-char Instructor/Faculty VARCHAR)
-  /// into a deterministic positive integer key compatible with `fast_stud_info.stud_id` (BIGINT).
+  /// Converts any stakeholder ID (9-digit Student ID or up-to-10-char Faculty/Staff VARCHAR)
+  /// into a deterministic positive 32-bit integer key (<= 2,147,483,647) compatible with both
+  /// `INTEGER` (int4) and `BIGINT` (int8) `stud_id` columns in Supabase.
   static int? toNumericDbId(String rawId) {
     final trimmed = rawId.trim();
     if (trimmed.isEmpty) return null;
     final direct = int.tryParse(trimmed);
-    if (direct != null) return direct;
-    // Deterministic positive 10-digit FNV-1a hash for alphanumeric VARCHAR IDs
+    if (direct != null && direct >= 0 && direct <= 2147483647) {
+      return direct;
+    }
+    // Deterministic positive 32-bit-safe FNV-1a hash in [1,000,000,000 .. 1,999,999,998]
+    // Never collides with 9-digit Student IDs (<= 999,999,999) and never overflows PostgreSQL INTEGER (2,147,483,647).
     int hash = 2166136261;
     for (final unit in trimmed.toUpperCase().codeUnits) {
       hash ^= unit;
       hash = (hash * 16777619) & 0x7FFFFFFF;
     }
-    return 9000000000 + (hash % 999999999);
+    return 1000000000 + (hash % 999999999);
   }
 
   /// Marks an active distress signal as DISPATCHED in Supabase so the user receives real-time feedback

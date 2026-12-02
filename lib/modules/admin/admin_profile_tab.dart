@@ -92,7 +92,7 @@ class AdminProfileTab extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: const Text(
-                                  'HQ DISPATCH',
+                                  'Admin Account',
                                   style: TextStyle(
                                     fontSize: 9.5,
                                     fontWeight: FontWeight.w900,

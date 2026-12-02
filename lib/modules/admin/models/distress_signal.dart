@@ -18,6 +18,7 @@ class DistressSignal {
   final DistressUrgency urgency;
   DistressStatus status;
   final String reqTime; // user_reqtime formatted string
+  final String userRole; // STUDENT, FACULTY, STAFF
   final DateTime timestamp;
 
   DistressSignal({
@@ -34,6 +35,7 @@ class DistressSignal {
     required this.urgency,
     this.status = DistressStatus.active,
     required this.reqTime,
+    this.userRole = 'STUDENT',
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 
@@ -78,22 +80,32 @@ class DistressSignal {
     String emergencyType = map['emergency_type']?.toString() ?? 'Emergency Distress Call';
     String phone = map['phone_number']?.toString() ?? map['stud_phoneno']?.toString() ?? '09123456789';
 
-    if (map['user_role'] != null) {
-      final userRoleStr = map['user_role'].toString().trim();
-      if (userRoleStr.startsWith('{') && userRoleStr.endsWith('}')) {
-        try {
-          final decoded = jsonDecode(userRoleStr);
-          if (decoded is Map) {
-            if (decoded['floor'] != null) floorVal = int.tryParse(decoded['floor'].toString()) ?? floorVal;
-            if (decoded['x'] != null) posX = double.tryParse(decoded['x'].toString()) ?? posX;
-            if (decoded['y'] != null) posY = double.tryParse(decoded['y'].toString()) ?? posY;
-            if (decoded['room'] != null) room = decoded['room'].toString();
-            if (decoded['type'] != null) emergencyType = decoded['type'].toString();
-            if (decoded['phone'] != null) phone = decoded['phone'].toString();
-          }
-        } catch (_) {}
-      }
+    // Prefer the dedicated `distress_loc` column; fall back to legacy JSON inside `user_role` if present.
+    final rawDistressLoc = map['distress_loc']?.toString().trim() ?? '';
+    final rawUserRole = map['user_role']?.toString().trim() ?? '';
+    final locSource = rawDistressLoc.isNotEmpty
+        ? rawDistressLoc
+        : (rawUserRole.startsWith('{') && rawUserRole.endsWith('}') ? rawUserRole : '');
+
+    if (locSource.startsWith('{') && locSource.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(locSource);
+        if (decoded is Map) {
+          if (decoded['floor'] != null) floorVal = int.tryParse(decoded['floor'].toString()) ?? floorVal;
+          if (decoded['x'] != null) posX = double.tryParse(decoded['x'].toString()) ?? posX;
+          if (decoded['y'] != null) posY = double.tryParse(decoded['y'].toString()) ?? posY;
+          if (decoded['room'] != null) room = decoded['room'].toString();
+          if (decoded['type'] != null) emergencyType = decoded['type'].toString();
+          if (decoded['phone'] != null) phone = decoded['phone'].toString();
+        }
+      } catch (_) {}
+    } else if (locSource.isNotEmpty && room == 'Campus Grounds') {
+      room = locSource;
     }
+
+    final cleanRole = (rawUserRole.isNotEmpty && !rawUserRole.startsWith('{'))
+        ? rawUserRole.toUpperCase()
+        : 'STUDENT';
 
     final urgStr = (map['urgency'] ?? emergencyType).toString().toUpperCase();
     DistressUrgency urgency = DistressUrgency.critical;
@@ -123,6 +135,7 @@ class DistressSignal {
       urgency: urgency,
       status: status,
       reqTime: map['stud_reqtime']?.toString() ?? map['user_reqtime']?.toString() ?? DateTime.now().toIso8601String(),
+      userRole: cleanRole,
     );
   }
 }
@@ -177,18 +190,24 @@ class EmergencyHistoryRecord {
     int floorVal = int.tryParse(map['floor']?.toString() ?? '0') ?? 0;
     String category = map['emergency_type']?.toString() ?? map['category']?.toString() ?? 'Medical Emergency';
 
-    if (map['user_role'] != null) {
-      final userRoleStr = map['user_role'].toString().trim();
-      if (userRoleStr.startsWith('{') && userRoleStr.endsWith('}')) {
-        try {
-          final decoded = jsonDecode(userRoleStr);
-          if (decoded is Map) {
-            if (decoded['room'] != null) roomName = decoded['room'].toString();
-            if (decoded['floor'] != null) floorVal = int.tryParse(decoded['floor'].toString()) ?? floorVal;
-            if (decoded['type'] != null) category = decoded['type'].toString();
-          }
-        } catch (_) {}
-      }
+    // Prefer the dedicated `distress_loc` column; fall back to legacy JSON inside `user_role` if present.
+    final rawDistressLoc = map['distress_loc']?.toString().trim() ?? '';
+    final rawUserRole = map['user_role']?.toString().trim() ?? '';
+    final locSource = rawDistressLoc.isNotEmpty
+        ? rawDistressLoc
+        : (rawUserRole.startsWith('{') && rawUserRole.endsWith('}') ? rawUserRole : '');
+
+    if (locSource.startsWith('{') && locSource.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(locSource);
+        if (decoded is Map) {
+          if (decoded['room'] != null) roomName = decoded['room'].toString();
+          if (decoded['floor'] != null) floorVal = int.tryParse(decoded['floor'].toString()) ?? floorVal;
+          if (decoded['type'] != null) category = decoded['type'].toString();
+        }
+      } catch (_) {}
+    } else if (locSource.isNotEmpty && roomName == 'Campus Grounds') {
+      roomName = locSource;
     }
 
     final rawStatus = (map['stud_status'] ?? map['status'])?.toString().toUpperCase() ?? '';
