@@ -62,7 +62,7 @@ void main() {
     // Tap Scroll to Top and verify we returned to top
     await tester.tap(scrollTopBtn);
     await tester.pumpAndSettle();
-    expect(find.text('FASTer: FAST Emergency Response'), findsOneWidget);
+    expect(find.text('FAST-ER: FAST Emergency Response'), findsOneWidget);
 
     // Scroll back down and tap Accept & Continue -> enters Sign Up Step 1
     await acceptTermsAndConditions(tester);
