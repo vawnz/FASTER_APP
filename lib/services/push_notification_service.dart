@@ -160,12 +160,17 @@ class PushNotificationService {
         web: webSettings,
       );
 
-      await _plugin.initialize(
+      final initFuture = _plugin.initialize(
         settings: initSettings,
         onDidReceiveNotificationResponse: (NotificationResponse response) {
           debugPrint('[FASTER Push] Notification tapped: ${response.payload}');
         },
       );
+      if (kIsWeb) {
+        await initFuture.timeout(const Duration(seconds: 4));
+      } else {
+        await initFuture;
+      }
 
       // Create the high-importance Android notification channel upfront
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
@@ -266,6 +271,15 @@ class PushNotificationService {
     if (Firebase.apps.isEmpty) return;
 
     try {
+      if (kIsWeb) {
+        final supported = await FirebaseMessaging.instance
+            .isSupported()
+            .timeout(const Duration(seconds: 3), onTimeout: () => false);
+        if (!supported) {
+          debugPrint('[FASTER Push] Browser does not support FCM Push API (e.g. Safari tab); using Realtime notifications.');
+          return;
+        }
+      }
       _fcmListenersBound = true;
       final messaging = FirebaseMessaging.instance;
 
@@ -336,6 +350,12 @@ class PushNotificationService {
     if (!_supportsFcmPlatform || Firebase.apps.isEmpty) return;
 
     try {
+      if (kIsWeb) {
+        final supported = await FirebaseMessaging.instance
+            .isSupported()
+            .timeout(const Duration(seconds: 3), onTimeout: () => false);
+        if (!supported) return;
+      }
       final messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(
         alert: true,

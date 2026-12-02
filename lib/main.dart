@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -36,10 +37,20 @@ export 'modules/admin/services/distress_sync_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Mount UI immediately so slow network, Safari Service Workers, or third-party SDK
+  // initialization can NEVER cause a blank white screen on Web, iOS, Android, or Desktop.
+  runApp(const CardApp());
+
+  unawaited(_bootstrapServices());
+}
+
+Future<void> _bootstrapServices() async {
   try {
     final firebaseOptions = DefaultFirebaseOptions.currentPlatformOrNull;
     if (firebaseOptions != null && Firebase.apps.isEmpty) {
-      await Firebase.initializeApp(options: firebaseOptions);
+      await Firebase.initializeApp(options: firebaseOptions)
+          .timeout(const Duration(seconds: 6));
     }
     if (!kIsWeb && Firebase.apps.isNotEmpty) {
       FirebaseMessaging.onBackgroundMessage(fasterFirebaseBackgroundHandler);
@@ -47,10 +58,25 @@ Future<void> main() async {
   } catch (e, stack) {
     debugPrint('Firebase initialization error: $e\n$stack');
   }
-  await SupabaseService.initialize();
-  await PushNotificationService.initialize();
-  await DistressSyncService.initialize();
-  runApp(const CardApp());
+
+  try {
+    await SupabaseService.initialize().timeout(const Duration(seconds: 6));
+  } catch (e) {
+    debugPrint('Supabase initialization notice: $e');
+  }
+
+  try {
+    await PushNotificationService.initialize()
+        .timeout(const Duration(seconds: 6));
+  } catch (e) {
+    debugPrint('PushNotificationService initialization notice: $e');
+  }
+
+  try {
+    await DistressSyncService.initialize();
+  } catch (e) {
+    debugPrint('DistressSyncService initialization notice: $e');
+  }
 }
 
 class CardApp extends StatelessWidget {

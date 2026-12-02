@@ -1,28 +1,17 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="FASTER - First-Aid Service Team Emergency Response (CvSU-CCC).">
 
-  <!-- iOS meta tags & icons -->
+  <!-- iOS / Safari meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="FASTER">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
@@ -31,16 +20,88 @@
 
   <title>FASTER</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #0A0B0E;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #faster-boot-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0A0B0E;
+      color: #FFFFFF;
+      z-index: 9999;
+      transition: opacity 0.25s ease-out;
+    }
+    #faster-boot-loader.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .faster-spinner {
+      width: 42px;
+      height: 42px;
+      border: 3.5px solid rgba(223, 13, 24, 0.25);
+      border-top-color: #DF0D18;
+      border-radius: 50%;
+      animation: faster-spin 0.85s linear infinite;
+      margin-bottom: 14px;
+    }
+    .faster-boot-title {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #FFFFFF;
+    }
+    .faster-boot-sub {
+      margin-top: 6px;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.6);
+    }
+    @keyframes faster-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="faster-boot-loader" aria-label="Loading FASTER">
+    <div class="faster-spinner"></div>
+    <div class="faster-boot-title">FASTER</div>
+    <div class="faster-boot-sub">Loading Emergency Response Portal…</div>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <script>
+    // Remove stale deprecated Flutter PWA service workers (which can trap Safari on old white builds)
+    // while keeping push notification service workers intact.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        for (var i = 0; i < regs.length; i++) {
+          var sw = regs[i].active || regs[i].waiting || regs[i].installing;
+          if (sw && sw.scriptURL && sw.scriptURL.indexOf('flutter_service_worker.js') !== -1) {
+            regs[i].unregister();
+          }
+        }
+      }).catch(function () {});
+    }
+
+    window.addEventListener('flutter-first-frame', function () {
+      var loader = document.getElementById('faster-boot-loader');
+      if (loader) {
+        loader.classList.add('hidden');
+        setTimeout(function () { loader.remove(); }, 300);
+      }
+    });
+  </script>
+
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

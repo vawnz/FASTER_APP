@@ -25,4 +25,4 @@ flutter --version --suppress-analytics
 
 flutter config --no-analytics --enable-web
 flutter pub get
-flutter build web --release --no-wasm-dry-run
+flutter build web --release --no-wasm-dry-run --pwa-strategy=none
