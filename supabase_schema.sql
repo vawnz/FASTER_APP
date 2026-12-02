@@ -60,19 +60,62 @@ CREATE TABLE IF NOT EXISTS public.user_request (
 
 ALTER TABLE public.user_request ADD COLUMN IF NOT EXISTS user_reqtime TIMESTAMPTZ DEFAULT NOW();
 
--- 3b. Separate Student Email Table (fast_stud_email)
--- Stores institutional @cvsu.edu.ph email addresses without altering existing tables.
--- Ready for upcoming Firebase Email Authentication integration (firebase_uid / email_verified).
+-- 3b. Separate User Email Table (fast_stud_email)
+-- Students require @cvsu.edu.ph (enforced by app), while Faculty & Staff may use any valid email.
 CREATE TABLE IF NOT EXISTS public.fast_stud_email (
     id BIGSERIAL PRIMARY KEY,
     stud_id BIGINT UNIQUE NOT NULL REFERENCES public.fast_stud_info(stud_id) ON DELETE CASCADE,
     stud_user VARCHAR(50) NOT NULL,
     stud_email VARCHAR(120) UNIQUE NOT NULL
-        CHECK (LOWER(stud_email) ~ '^[a-z0-9._%+-]+@cvsu\.edu\.ph$'),
+        CHECK (LOWER(stud_email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'),
     firebase_uid VARCHAR(128),
     email_verified BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Relax any legacy @cvsu.edu.ph-only CHECK constraint on existing databases so Faculty & Staff can use any email
+ALTER TABLE public.fast_stud_email DROP CONSTRAINT IF EXISTS fast_stud_email_stud_email_check;
+ALTER TABLE public.fast_stud_email
+    ADD CONSTRAINT fast_stud_email_stud_email_check
+    CHECK (LOWER(stud_email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$');
+
+-- 3c. Separate Stakeholder Table for Faculty & Staff (10-character VARCHAR IDs)
+-- Preserves fast_stud_info (9-digit BIGINT) while storing native 10-char VARCHAR IDs and any valid email.
+CREATE TABLE IF NOT EXISTS public.fast_stakeholder_info (
+    stakeholder_id VARCHAR(10) PRIMARY KEY
+        CHECK (CHAR_LENGTH(stakeholder_id) = 10),
+    stud_id_ref BIGINT UNIQUE REFERENCES public.fast_stud_info(stud_id) ON DELETE CASCADE,
+    stakeholder_type VARCHAR(20) NOT NULL
+        CHECK (stakeholder_type IN ('FACULTY', 'STAFF')),
+    first_name VARCHAR(50) NOT NULL,
+    middle_initial VARCHAR(10) DEFAULT 'N/A',
+    last_name VARCHAR(50) NOT NULL,
+    department VARCHAR(80) DEFAULT 'CvSU-CCC',
+    username VARCHAR(50) UNIQUE NOT NULL,
+    email VARCHAR(120) UNIQUE NOT NULL
+        CHECK (LOWER(email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.fast_stakeholder_info DROP CONSTRAINT IF EXISTS fast_stakeholder_info_email_check;
+ALTER TABLE public.fast_stakeholder_info
+    ADD CONSTRAINT fast_stakeholder_info_email_check
+    CHECK (LOWER(email) ~ '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$');
+
+-- 3d. Device Push Notification Tokens Table (fast_device_tokens)
+-- Stores FCM device tokens for Android APKs and Web browsers per user/admin role.
+CREATE TABLE IF NOT EXISTS public.fast_device_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    fcm_token TEXT UNIQUE NOT NULL,
+    stud_id VARCHAR(50) NOT NULL,
+    stud_id_num BIGINT,
+    user_role VARCHAR(20) NOT NULL DEFAULT 'STUDENT',
+    platform VARCHAR(20) NOT NULL DEFAULT 'android',
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_fast_device_tokens_role ON public.fast_device_tokens (user_role);
+CREATE INDEX IF NOT EXISTS idx_fast_device_tokens_stud_id ON public.fast_device_tokens (stud_id);
 
 -- 4. Safely drop any legacy broken triggers referencing old schema
 DROP TRIGGER IF EXISTS trigger_sync_distress ON public.fast_stud_info;
@@ -84,6 +127,8 @@ ALTER TABLE public.fast_stud_info ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fast_stud_record ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_request ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fast_stud_email ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fast_stakeholder_info ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fast_device_tokens ENABLE ROW LEVEL SECURITY;
 
 -- Allow anon read/write policies
 DO $$
@@ -99,6 +144,12 @@ BEGIN
 
     DROP POLICY IF EXISTS "Anon public full access fast_stud_email" ON public.fast_stud_email;
     CREATE POLICY "Anon public full access fast_stud_email" ON public.fast_stud_email FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Anon public full access fast_stakeholder_info" ON public.fast_stakeholder_info;
+    CREATE POLICY "Anon public full access fast_stakeholder_info" ON public.fast_stakeholder_info FOR ALL USING (true) WITH CHECK (true);
+
+    DROP POLICY IF EXISTS "Anon public full access fast_device_tokens" ON public.fast_device_tokens;
+    CREATE POLICY "Anon public full access fast_device_tokens" ON public.fast_device_tokens FOR ALL USING (true) WITH CHECK (true);
 END
 $$;
 

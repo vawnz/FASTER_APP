@@ -1,8 +1,11 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 import 'supabase_service.dart';
 import 'core/constants.dart';
+import 'services/push_notification_service.dart';
 import 'modules/auth/login_screen.dart';
 import 'modules/home/home_screen.dart';
 import 'modules/admin/services/distress_sync_service.dart';
@@ -10,6 +13,7 @@ import 'modules/admin/services/distress_sync_service.dart';
 // Calling Modules
 export 'core/constants.dart';
 export 'models/student_profile.dart';
+export 'services/push_notification_service.dart';
 export 'widgets/glass_widgets.dart';
 export 'widgets/resq_logo.dart';
 export 'modules/auth/login_screen.dart';
@@ -37,10 +41,14 @@ Future<void> main() async {
     if (firebaseOptions != null && Firebase.apps.isEmpty) {
       await Firebase.initializeApp(options: firebaseOptions);
     }
+    if (!kIsWeb && Firebase.apps.isNotEmpty) {
+      FirebaseMessaging.onBackgroundMessage(fasterFirebaseBackgroundHandler);
+    }
   } catch (e, stack) {
     debugPrint('Firebase initialization error: $e\n$stack');
   }
   await SupabaseService.initialize();
+  await PushNotificationService.initialize();
   await DistressSyncService.initialize();
   runApp(const CardApp());
 }

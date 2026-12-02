@@ -1,7 +1,12 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
+import '../../services/firebase_email_auth_service.dart';
+import '../../services/push_notification_service.dart';
+import '../../widgets/glass_widgets.dart';
 import '../auth/login_screen.dart';
+import 'services/distress_sync_service.dart';
 
 class AdminProfileTab extends StatelessWidget {
   const AdminProfileTab({super.key});
@@ -261,14 +266,14 @@ class AdminProfileTab extends StatelessWidget {
                 ),
                 trailing: const Icon(Icons.chevron_right, color: kGoogleRed),
                 onTap: () {
-                  Navigator.of(context).pushAndRemoveUntil(
-                    PageRouteBuilder(
-                      pageBuilder: (_, _, _) => const AuthSplashScreen(skipSplash: true),
-                      transitionsBuilder: (_, anim, _, child) =>
-                          FadeTransition(opacity: anim, child: child),
-                      transitionDuration: const Duration(milliseconds: 300),
-                    ),
-                    (route) => false,
+                  DistressSyncService.clearAlertNotification();
+                  unawaited(PushNotificationService.unregisterCurrentDevice());
+                  FirebaseEmailAuthService.signOut();
+                  navigateWithPseudoLoading(
+                    context,
+                    destination: const AuthSplashScreen(skipSplash: true),
+                    message: 'Signing out...',
+                    clearStack: true,
                   );
                 },
               ),

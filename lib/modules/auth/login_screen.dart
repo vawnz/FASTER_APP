@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../supabase_service.dart';
 import '../../services/firebase_email_auth_service.dart';
+import '../../services/push_notification_service.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
+import '../../widgets/glass_widgets.dart';
 import '../../widgets/resq_logo.dart';
 import 'terms_and_conditions_screen.dart';
 import '../home/home_screen.dart';
@@ -46,7 +49,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
   // SIGN UP - CvSU Email Verification
   final _emailController = TextEditingController();
 
-  // SIGN UP -- Can be Null
+  // SIGN UP -- Stakeholder & Academic Selection
+  StakeholderType _selectedStakeholder = StakeholderType.student;
   String? _selectedProgram;
   String? _selectedYearLevel;
   String? _selectedSection;
@@ -181,19 +185,17 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
       }
     } else {
       // SIGN UP Validation:
-      // 1. Student ID
-      final studentId = _signUpStudentIDController.text.trim();
-      if (studentId.isEmpty) {
-        _signUpStudentIDError = 'Please enter your Student ID.';
-        isValid = false;
-      } else if (studentId.length < 5) {
-        _signUpStudentIDError = 'Enter a valid Student ID.';
+      // 1. Stakeholder ID (Student: 9-digit BIGINT | Instructor/Faculty: 10-char VARCHAR)
+      final idValidationErr =
+          _selectedStakeholder.validateId(_signUpStudentIDController.text);
+      if (idValidationErr != null) {
+        _signUpStudentIDError = idValidationErr;
         isValid = false;
       }
 
-      // 2. Student Program
+      // 2. Program (Student) / Department (Faculty) / Category (Staff)
       if (_selectedProgram == null || _selectedProgram!.isEmpty) {
-        _programError = 'Please select your degree program.';
+        _programError = _selectedStakeholder.affiliationErrorText;
         isValid = false;
       }
 
@@ -218,33 +220,34 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
         isValid = false;
       }
 
-      // 6. Year Level
-      if (_selectedYearLevel == null || _selectedYearLevel!.isEmpty) {
-        _yearLevelError = 'Select year level.';
-        isValid = false;
-      } else if (_selectedYearLevel == 'Other') {
-        final otherYr = _otherYearLevelController.text.trim();
-        if (otherYr.isEmpty) {
-          _otherYearLevelError = 'Enter 1 character.';
+      // 6 & 7. Year Level & Section (Students only)
+      if (_selectedStakeholder == StakeholderType.student) {
+        if (_selectedYearLevel == null || _selectedYearLevel!.isEmpty) {
+          _yearLevelError = 'Select year level.';
           isValid = false;
-        } else if (otherYr.length > 1) {
-          _otherYearLevelError = '1 character only.';
-          isValid = false;
+        } else if (_selectedYearLevel == 'Other') {
+          final otherYr = _otherYearLevelController.text.trim();
+          if (otherYr.isEmpty) {
+            _otherYearLevelError = 'Enter 1 character.';
+            isValid = false;
+          } else if (otherYr.length > 1) {
+            _otherYearLevelError = '1 character only.';
+            isValid = false;
+          }
         }
-      }
 
-      // 7. Section
-      if (_selectedSection == null || _selectedSection!.isEmpty) {
-        _sectionError = 'Select section.';
-        isValid = false;
-      } else if (_selectedSection == 'Other') {
-        final otherSec = _otherSectionController.text.trim();
-        if (otherSec.isEmpty) {
-          _otherSectionError = 'Enter 1 character.';
+        if (_selectedSection == null || _selectedSection!.isEmpty) {
+          _sectionError = 'Select section.';
           isValid = false;
-        } else if (otherSec.length > 1) {
-          _otherSectionError = '1 character only.';
-          isValid = false;
+        } else if (_selectedSection == 'Other') {
+          final otherSec = _otherSectionController.text.trim();
+          if (otherSec.isEmpty) {
+            _otherSectionError = 'Enter 1 character.';
+            isValid = false;
+          } else if (otherSec.length > 1) {
+            _otherSectionError = '1 character only.';
+            isValid = false;
+          }
         }
       }
 
@@ -272,6 +275,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
       } else if (pwdText.contains(' ')) {
         _signUpPasswordError = 'Password must not include spaces.';
         isValid = false;
+      } else if (userText.isNotEmpty && pwdText == userText) {
+        _signUpPasswordError = 'Password cannot be the same as your username.';
+        isValid = false;
       }
     }
 
@@ -280,21 +286,33 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
 
   bool _validateEmail() {
     final email = _emailController.text.trim();
+    final bool requiresCvsuEmail = _selectedStakeholder == StakeholderType.student;
     if (email.isEmpty) {
-      setState(() => _emailError = 'Please enter your CvSU email address.');
+      setState(
+        () => _emailError = requiresCvsuEmail
+            ? 'Please enter your CvSU email address.'
+            : 'Please enter your email address.',
+      );
       return false;
     }
     if (email.contains(' ')) {
       setState(() => _emailError = 'Email address must not include spaces.');
       return false;
     }
-    if (!email.toLowerCase().endsWith(SupabaseService.kCvsuEmailDomain)) {
-      setState(() => _emailError = 'Must end with @cvsu.edu.ph');
-      return false;
-    }
-    if (!SupabaseService.isValidCvsuEmail(email)) {
-      setState(() => _emailError = 'Enter a valid @cvsu.edu.ph email address.');
-      return false;
+    if (requiresCvsuEmail) {
+      if (!email.toLowerCase().endsWith(SupabaseService.kCvsuEmailDomain)) {
+        setState(() => _emailError = 'Must end with @cvsu.edu.ph');
+        return false;
+      }
+      if (!SupabaseService.isValidCvsuEmail(email)) {
+        setState(() => _emailError = 'Enter a valid @cvsu.edu.ph email address.');
+        return false;
+      }
+    } else {
+      if (!SupabaseService.isValidEmail(email)) {
+        setState(() => _emailError = 'Enter a valid email address.');
+        return false;
+      }
     }
     setState(() => _emailError = null);
     return true;
@@ -318,147 +336,33 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
   }
 
   Future<void> _showForgotPasswordDialog() async {
-    final resetEmailController = TextEditingController(
-      text: _loginIdentifierController.text.contains('@')
-          ? _loginIdentifierController.text.trim()
-          : '',
-    );
-    String? dialogError;
-    bool sending = false;
-    final dark = isGlassDark(context);
+    FocusScope.of(context).unfocus();
+    final initialEmail = _loginIdentifierController.text.contains('@')
+        ? _loginIdentifierController.text.trim()
+        : '';
 
-    await showDialog<void>(
+    final sentEmail = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: dark ? const Color(0xFF1A1C28) : Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: dark
-                      ? const Color(0xFFE50914).withValues(alpha: 0.35)
-                      : Colors.black12,
-                ),
-              ),
-              title: Text(
-                'Reset Password',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: dark ? Colors.white : const Color(0xFF202124),
-                ),
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Enter your registered @cvsu.edu.ph email address to receive a Firebase password reset link.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: dark ? Colors.white70 : const Color(0xFF555555),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: resetEmailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: dark ? Colors.white : const Color(0xFF202124),
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'juandelacruz@cvsu.edu.ph',
-                      hintStyle: TextStyle(
-                        color: dark ? Colors.white54 : Colors.black45,
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.email_outlined,
-                        color: Color(0xFFDF0D18),
-                        size: 20,
-                      ),
-                      errorText: dialogError,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: sending ? null : () => Navigator.pop(dialogCtx),
-                  child: Text(
-                    'Cancel',
-                    style: TextStyle(color: dark ? Colors.white70 : Colors.black54),
-                  ),
-                ),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFDF0D18),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: sending
-                      ? null
-                      : () async {
-                          final email = resetEmailController.text.trim();
-                          if (!SupabaseService.isValidCvsuEmail(email)) {
-                            setDialogState(() {
-                              dialogError = 'Enter a valid @cvsu.edu.ph email.';
-                            });
-                            return;
-                          }
-                          setDialogState(() {
-                            dialogError = null;
-                            sending = true;
-                          });
-                          final err = await FirebaseEmailAuthService.sendPasswordReset(email);
-                          if (!ctx.mounted) return;
-                          if (err != null) {
-                            setDialogState(() {
-                              sending = false;
-                              dialogError = err;
-                            });
-                          } else {
-                            Navigator.pop(dialogCtx);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  backgroundColor: const Color(0xFF2E7D32),
-                                  content: Text(
-                                    'Password reset email sent to ${email.toLowerCase()}.',
-                                    style: const TextStyle(fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                              );
-                            }
-                          }
-                        },
-                  child: sending
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'Send Reset Link',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      barrierDismissible: true,
+      builder: (_) => _ForgotPasswordDialog(initialEmail: initialEmail),
     );
-    resetEmailController.dispose();
+
+    if (sentEmail != null && sentEmail.isNotEmpty && mounted) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2E7D32),
+          duration: const Duration(seconds: 4),
+          content: Text(
+            'Password reset email sent to $sentEmail. Check your Inbox or Spam folder.',
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _handleSubmit() async {
@@ -513,6 +417,13 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             );
           }
 
+          unawaited(
+            PushNotificationService.registerDeviceForUser(
+              studentId: currentStudent.studentId,
+              userRole: isAdmin ? 'ADMIN' : currentStudent.userRole,
+            ),
+          );
+
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -521,25 +432,20 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                   isAdmin
                       ? 'FAST Officer verified! Welcome to HQ Monitoring.'
                       : 'Sign in successful! Welcome back, ${currentStudent.firstName}!',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
                 duration: const Duration(milliseconds: 1000),
               ),
             );
 
-            Future.delayed(const Duration(milliseconds: 250), () {
-              if (mounted) {
-                Navigator.pushReplacement(
-                  context,
-                  PageRouteBuilder(
-                    pageBuilder: (_, _, _) => isAdmin ? const AdminMainScreen() : const HomePage(),
-                    transitionsBuilder: (_, anim, _, child) =>
-                        FadeTransition(opacity: anim, child: child),
-                    transitionDuration: const Duration(milliseconds: 400),
-                  ),
-                );
-              }
-            });
+            navigateWithPseudoLoading(
+              context,
+              destination: isAdmin ? const AdminMainScreen() : const HomePage(),
+              message: isAdmin ? 'Opening FAST HQ Portal...' : 'Signing you in...',
+            );
           }
         } finally {
           if (mounted) {
@@ -557,6 +463,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             final availability = await SupabaseService.checkStudentAvailability(
               studentId: _signUpStudentIDController.text.trim(),
               username: _signUpUsernameController.text.trim(),
+              stakeholderType: _selectedStakeholder,
             );
             if (availability.isNotEmpty) {
               if (mounted) {
@@ -595,7 +502,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
           }
         }
       } else if (_signUpPhase == 2) {
-        // Phase 2: Validate @cvsu.edu.ph email, send Firebase verification link, & advance to Phase 3
+        // Phase 2: Validate email (@cvsu.edu.ph for Students; any valid email for Faculty & Staff),
+        // send Firebase verification link, & advance to Phase 3
         if (_validateEmail()) {
           final emailAddr = _emailController.text.trim().toLowerCase();
           final passwordText = _signUpPasswordController.text;
@@ -606,7 +514,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             if (alreadyRegistered) {
               if (mounted) {
                 setState(() {
-                  _emailError = 'This @cvsu.edu.ph email is already registered.';
+                  _emailError = _selectedStakeholder == StakeholderType.student
+                      ? 'This @cvsu.edu.ph email is already registered.'
+                      : 'This email address is already registered.';
                 });
               }
               return;
@@ -615,6 +525,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             final sendResult = await FirebaseEmailAuthService.sendVerificationEmail(
               email: emailAddr,
               password: passwordText,
+              stakeholderType: _selectedStakeholder,
             );
             if (!sendResult.isSuccess) {
               if (mounted) {
@@ -663,24 +574,34 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             return;
           }
 
-          final year = _selectedYearLevel == 'Other'
-              ? _otherYearLevelController.text.trim()
-              : (_selectedYearLevel ?? '1st Year');
-          final sec = _selectedSection == 'Other'
-              ? _otherSectionController.text.trim().toUpperCase()
-              : (_selectedSection ?? 'Section A');
+          final bool isStudentRole = _selectedStakeholder == StakeholderType.student;
+          final year = isStudentRole
+              ? (_selectedYearLevel == 'Other'
+                  ? _otherYearLevelController.text.trim()
+                  : (_selectedYearLevel ?? '1st Year'))
+              : _selectedStakeholder.label;
+          final sec = isStudentRole
+              ? (_selectedSection == 'Other'
+                  ? _otherSectionController.text.trim().toUpperCase()
+                  : (_selectedSection ?? 'Section A'))
+              : 'N';
+          final resolvedProgram = _selectedProgram ??
+              (isStudentRole
+                  ? '(BSCS) Bachelor of Science in Computer Science'
+                  : 'CvSU-CCC ${_selectedStakeholder.label}');
 
           final result = await SupabaseService.signUp(
             studentId: _signUpStudentIDController.text.trim(),
             firstName: _firstNameController.text.trim(),
             middleInitial: _middleInitialController.text.trim(),
             lastName: _lastNameController.text.trim(),
-            program: _selectedProgram ?? '(BSCS) Bachelor of Science in Computer Science',
+            program: resolvedProgram,
             yearLevel: year,
             section: sec,
             username: _signUpUsernameController.text.trim(),
             password: passwordText,
             email: emailAddr,
+            stakeholderType: _selectedStakeholder,
             firebaseUid: checkResult.firebaseUid,
             emailVerified: true,
           );
@@ -709,31 +630,33 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
           currentStudent = result.student!;
           _resendTimer?.cancel();
 
+          unawaited(
+            PushNotificationService.registerDeviceForUser(
+              studentId: currentStudent.studentId,
+              userRole: currentStudent.userRole,
+            ),
+          );
+
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 backgroundColor: const Color(0xFF2E7D32),
                 content: Text(
                   'Email Verified! Welcome to FASTER, ${currentStudent.firstName}!',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
                 ),
                 duration: const Duration(milliseconds: 1000),
               ),
             );
 
-            Future.delayed(const Duration(milliseconds: 250), () {
-              if (mounted) {
-                Navigator.pushReplacement(
-                  context,
-                  PageRouteBuilder(
-                    pageBuilder: (_, _, _) => const HomePage(),
-                    transitionsBuilder: (_, anim, _, child) =>
-                        FadeTransition(opacity: anim, child: child),
-                    transitionDuration: const Duration(milliseconds: 400),
-                  ),
-                );
-              }
-            });
+            navigateWithPseudoLoading(
+              context,
+              destination: const HomePage(),
+              message: 'Setting up your account...',
+            );
           }
         } finally {
           if (mounted) {
@@ -1010,36 +933,85 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                     ],
                                   ),
                                 ] else if (_signUpPhase == 1) ...[
-                                  // ==================== SIGN UP: STUDENT INFO ====================
-                                  // 1. Student ID
+                                  // ==================== SIGN UP: STAKEHOLDER & INFO ====================
+                                  // 0. Stakeholder Role Selector (Student / Instructor / Faculty)
+                                  _buildStakeholderSelector(),
+                                  const SizedBox(height: 10),
+
+                                  // 1. Stakeholder ID (Student: 9 digits BIGINT | Instructor/Faculty: 10 chars VARCHAR)
                                   _buildTextField(
                                     controller: _signUpStudentIDController,
-                                    hintText: 'Enter Student ID (e.g. 202601234)',
+                                    hintText: _selectedStakeholder.idHint,
                                     prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFFDF0D18), size: 20),
-                                    keyboardType: TextInputType.number,
+                                    keyboardType: _selectedStakeholder.isNumericOnly
+                                        ? TextInputType.number
+                                        : TextInputType.text,
+                                    maxLength: _selectedStakeholder.requiredIdLength,
+                                    inputFormatters: _selectedStakeholder.isNumericOnly
+                                        ? [
+                                            FilteringTextInputFormatter.digitsOnly,
+                                            LengthLimitingTextInputFormatter(9),
+                                          ]
+                                        : [
+                                            FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                                            LengthLimitingTextInputFormatter(10),
+                                          ],
                                     errorText: _signUpStudentIDError,
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 10, top: 4),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        '• ${_selectedStakeholder.idConstraintNote}',
+                                        style: const TextStyle(
+                                          color: Color(0xFF7D6B6B),
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
                                   ),
 
                                   const SizedBox(height: 12),
 
-                                  // 2. Student Program (Dropdown)
+                                  // 2. Degree Program (Student) / Department (Faculty) / Staff Category (Staff)
                                   _buildDropdownField<String>(
-                                    value: _selectedProgram,
-                                    hintText: 'Select Degree Program',
-                                    prefixIcon: const Icon(Icons.school_outlined, color: Color(0xFFDF0D18), size: 20),
+                                    value: _selectedStakeholder.affiliationOptions
+                                            .contains(_selectedProgram)
+                                        ? _selectedProgram
+                                        : null,
+                                    hintText: _selectedStakeholder.affiliationHint,
+                                    prefixIcon: Icon(
+                                      _selectedStakeholder == StakeholderType.student
+                                          ? Icons.school_outlined
+                                          : _selectedStakeholder == StakeholderType.faculty
+                                              ? Icons.apartment_outlined
+                                              : Icons.work_outline_rounded,
+                                      color: const Color(0xFFDF0D18),
+                                      size: 20,
+                                    ),
                                     errorText: _programError,
-                                    items: kStudentPrograms.map((prog) => DropdownMenuItem(
-                                      value: prog,
-                                      child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        physics: const BouncingScrollPhysics(),
-                                        child: Text(
-                                          prog,
-                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
-                                    )).toList(),
-                                    onChanged: (val) => setState(() => _selectedProgram = val),
+                                    items: _selectedStakeholder.affiliationOptions
+                                        .map((option) => DropdownMenuItem(
+                                              value: option,
+                                              child: SingleChildScrollView(
+                                                scrollDirection: Axis.horizontal,
+                                                physics: const BouncingScrollPhysics(),
+                                                child: Text(
+                                                  option,
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ))
+                                        .toList(),
+                                    onChanged: (val) => setState(() {
+                                      _selectedProgram = val;
+                                      _programError = null;
+                                    }),
                                   ),
 
                                   const SizedBox(height: 12),
@@ -1128,7 +1100,8 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
 
                                   const SizedBox(height: 12),
 
-                                  // 5. Year Level & Section (1 char constraint)
+                                  // 5. Year Level & Section (Students only)
+                                  if (_selectedStakeholder == StakeholderType.student) ...[
                                   Row(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
@@ -1216,11 +1189,12 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                   ),
 
                                   const SizedBox(height: 12),
+                                  ],
 
                                   // 6. Username
                                   _buildTextField(
                                     controller: _signUpUsernameController,
-                                    hintText: 'Student Username',
+                                    hintText: '${_selectedStakeholder.label} Username',
                                     prefixIcon: const Icon(Icons.alternate_email, color: Color(0xFFDF0D18), size: 18),
                                     keyboardType: TextInputType.text,
                                     errorText: _signUpUsernameError,
@@ -1231,7 +1205,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                   // 7. Password
                                   _buildTextField(
                                     controller: _signUpPasswordController,
-                                    hintText: 'Student Password',
+                                    hintText: '${_selectedStakeholder.label} Password',
                                     prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFFDF0D18), size: 18),
                                     obscureText: _obscurePassword,
                                     suffixIcon: IconButton(
@@ -1276,16 +1250,26 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
+                                          Text(
+                                            '• Password cannot be identical to your username',
+                                            style: TextStyle(
+                                              color: Color(0xFF7D6B6B),
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
                                         ],
                                       ),
                                     ),
                                   ),
                                 ] else if (_signUpPhase == 2) ...[
-                                  // ==================== SIGN UP PHASE 2: CVSU EMAIL ====================
+                                  // ==================== SIGN UP PHASE 2: EMAIL VERIFICATION ====================
                                   Align(
                                     alignment: Alignment.centerLeft,
                                     child: Text(
-                                      'Enter your official CvSU email address to complete registration.',
+                                      _selectedStakeholder == StakeholderType.student
+                                          ? 'Enter your official CvSU email address to complete registration.'
+                                          : 'Enter your email address to complete registration.',
                                       style: TextStyle(
                                         color: isGlassDark(context)
                                             ? Colors.white70
@@ -1299,7 +1283,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
 
                                   _buildTextField(
                                     controller: _emailController,
-                                    hintText: 'armin.aragoncillo@cvsu.edu.ph',
+                                    hintText: _selectedStakeholder == StakeholderType.student
+                                        ? 'armin.aragoncillo@cvsu.edu.ph'
+                                        : 'your.name@email.com',
                                     prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFFDF0D18), size: 20),
                                     keyboardType: TextInputType.emailAddress,
                                     errorText: _emailError,
@@ -1312,16 +1298,18 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                       alignment: Alignment.centerLeft,
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: const [
+                                        children: [
                                           Text(
-                                            '• Must use an official @cvsu.edu.ph email address',
-                                            style: TextStyle(
+                                            _selectedStakeholder == StakeholderType.student
+                                                ? '• Must use an official @cvsu.edu.ph email address'
+                                                : '• Any valid personal or institutional email address is accepted',
+                                            style: const TextStyle(
                                               color: Color(0xFF7D6B6B),
                                               fontSize: 11.0,
                                               fontWeight: FontWeight.w700,
                                             ),
                                           ),
-                                          Text(
+                                          const Text(
                                             '• Must be a valid email format with no spaces',
                                             style: TextStyle(
                                               color: Color(0xFF7D6B6B),
@@ -1346,9 +1334,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                         _triggerLogoAnimation();
                                       },
                                       icon: const Icon(Icons.arrow_back, size: 16, color: Color(0xFFDF0D18)),
-                                      label: const Text(
-                                        'Back to Student Details',
-                                        style: TextStyle(
+                                      label: Text(
+                                        'Back to ${_selectedStakeholder.label} Details',
+                                        style: const TextStyle(
                                           color: Color(0xFFDF0D18),
                                           fontWeight: FontWeight.w700,
                                           fontSize: 12.5,
@@ -1364,7 +1352,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                       final pendingUsername =
                                           _signUpUsernameController.text.trim().isNotEmpty
                                               ? _signUpUsernameController.text.trim()
-                                              : 'student';
+                                              : _selectedStakeholder.label.toLowerCase();
                                       final pendingEmail =
                                           _emailController.text.trim().toLowerCase();
 
@@ -1452,7 +1440,9 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                             ),
                                             const SizedBox(height: 10),
                                             Text(
-                                              'A verification link has been sent to your CvSU student email. Open your inbox (or Spam folder), click the link, then tap "I\'VE VERIFIED MY EMAIL" below.',
+                                              _selectedStakeholder == StakeholderType.student
+                                                  ? 'A verification link has been sent to your CvSU student email. Open your inbox (or Spam folder), click the link, then tap "I\'VE VERIFIED MY EMAIL" below.'
+                                                  : 'A verification link has been sent to your ${_selectedStakeholder.label.toLowerCase()} email. Open your inbox (or Spam folder), click the link, then tap "I\'VE VERIFIED MY EMAIL" below.',
                                               textAlign: TextAlign.center,
                                               style: TextStyle(
                                                 color: dark
@@ -1815,6 +1805,65 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     );
   }
 
+  Widget _buildStakeholderSelector() {
+    final dark = isGlassDark(context);
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xCC1A1C28) : const Color(0xFFF3F4F8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: dark
+              ? const Color(0xFFE50914).withValues(alpha: 0.45)
+              : const Color(0xFFF02626).withValues(alpha: 0.55),
+          width: 1.4,
+        ),
+      ),
+      child: Row(
+        children: StakeholderType.values.map((type) {
+          final isSelected = _selectedStakeholder == type;
+          return Expanded(
+            child: GestureDetector(
+              key: ValueKey('stakeholder_${type.name}'),
+              onTap: () {
+                if (_selectedStakeholder == type) return;
+                setState(() {
+                  _selectedStakeholder = type;
+                  _signUpStudentIDController.clear();
+                  _signUpStudentIDError = null;
+                  _selectedProgram = null;
+                  _programError = null;
+                  _yearLevelError = null;
+                  _sectionError = null;
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: isSelected ? const Color(0xFFDF0D18) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  type.label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: isSelected
+                        ? Colors.white
+                        : (dark ? Colors.white70 : const Color(0xFF374151)),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildTextField({
     required TextEditingController controller,
     required String hintText,
@@ -1824,6 +1873,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
     Widget? suffixIcon,
     String? errorText,
     int? maxLength,
+    List<TextInputFormatter>? inputFormatters,
     TextCapitalization textCapitalization = TextCapitalization.none,
   }) {
     final dark = isGlassDark(context);
@@ -1848,6 +1898,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
             keyboardType: keyboardType,
             obscureText: obscureText,
             maxLength: maxLength,
+            inputFormatters: inputFormatters,
             textCapitalization: textCapitalization,
             buildCounter: maxLength != null
                 ? (_, {required currentLength, required isFocused, maxLength}) => null
@@ -1944,5 +1995,164 @@ class _RedCurvedHeaderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RedCurvedHeaderPainter oldDelegate) =>
       oldDelegate.progress != progress || oldDelegate.color != color;
+}
+
+/// Dedicated StatefulWidget for the Forgot Password modal so its
+/// [TextEditingController] is disposed only in [dispose] after the dialog
+/// exit transition finishes (preventing `_dependents.isEmpty` assertions).
+class _ForgotPasswordDialog extends StatefulWidget {
+  final String initialEmail;
+
+  const _ForgotPasswordDialog({this.initialEmail = ''});
+
+  @override
+  State<_ForgotPasswordDialog> createState() => _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
+  late final TextEditingController _emailController;
+  String? _dialogError;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailController = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitReset() async {
+    if (_sending) return;
+    final email = _emailController.text.trim();
+    if (!SupabaseService.isValidEmail(email)) {
+      setState(() {
+        _dialogError = 'Enter a valid email address.';
+      });
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _dialogError = null;
+      _sending = true;
+    });
+
+    final err = await FirebaseEmailAuthService.sendPasswordReset(email);
+    if (!mounted) return;
+
+    if (err != null) {
+      setState(() {
+        _sending = false;
+        _dialogError = err;
+      });
+      return;
+    }
+
+    Navigator.of(context).pop(email.toLowerCase());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = isGlassDark(context);
+
+    return AlertDialog(
+      backgroundColor: dark ? const Color(0xFF1A1C28) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(
+          color: dark
+              ? const Color(0xFFE50914).withValues(alpha: 0.35)
+              : Colors.black12,
+        ),
+      ),
+      title: Text(
+        'Reset Password',
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          color: dark ? Colors.white : const Color(0xFF202124),
+        ),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Enter your registered email address to receive a Firebase password reset link.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: dark ? Colors.white70 : const Color(0xFF555555),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const ValueKey('forgot_password_email_field'),
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              enabled: !_sending,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: dark ? Colors.white : const Color(0xFF202124),
+              ),
+              decoration: InputDecoration(
+                hintText: 'juandelacruz@cvsu.edu.ph',
+                hintStyle: TextStyle(
+                  color: dark ? Colors.white54 : Colors.black45,
+                ),
+                prefixIcon: const Icon(
+                  Icons.email_outlined,
+                  color: Color(0xFFDF0D18),
+                  size: 20,
+                ),
+                errorText: _dialogError,
+                errorMaxLines: 2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.of(context).pop(),
+          child: Text(
+            'Cancel',
+            style: TextStyle(color: dark ? Colors.white70 : Colors.black54),
+          ),
+        ),
+        ElevatedButton(
+          key: const ValueKey('forgot_password_send_btn'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFDF0D18),
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: _sending ? null : _submitReset,
+          child: _sending
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text(
+                  'Send Reset Link',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+        ),
+      ],
+    );
+  }
 }
 

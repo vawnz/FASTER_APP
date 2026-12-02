@@ -1,11 +1,11 @@
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../../core/constants.dart';
+import '../../services/push_notification_service.dart';
 import '../../widgets/glass_widgets.dart';
 import 'admin_home_tab.dart';
 import 'admin_history_tab.dart';
 import 'admin_profile_tab.dart';
-import 'models/distress_signal.dart';
 import 'services/distress_sync_service.dart';
 
 class AdminMainScreen extends StatefulWidget {
@@ -18,43 +18,13 @@ class AdminMainScreen extends StatefulWidget {
 
 class _AdminMainScreenState extends State<AdminMainScreen> {
   late int _selectedTab;
-  DistressSignal? _activeAlertBanner;
 
   @override
   void initState() {
     super.initState();
     _selectedTab = widget.initialTab;
     DistressSyncService.initialize();
-    DistressSyncService.newAlertNotifier.addListener(_onNewAlertReceived);
-  }
-
-  @override
-  void dispose() {
-    DistressSyncService.newAlertNotifier.removeListener(_onNewAlertReceived);
-    super.dispose();
-  }
-
-  void _onNewAlertReceived() {
-    final alert = DistressSyncService.newAlertNotifier.value;
-    if (alert != null && mounted) {
-      setState(() {
-        _activeAlertBanner = alert;
-      });
-    }
-  }
-
-  void _dismissAlert() {
-    setState(() {
-      _activeAlertBanner = null;
-    });
-    DistressSyncService.clearAlertNotification();
-  }
-
-  void _viewAlertOnMap(DistressSignal signal) {
-    _dismissAlert();
-    setState(() {
-      _selectedTab = 0; // Go to HOME tab
-    });
+    PushNotificationService.requestPermissions();
   }
 
   @override
@@ -135,20 +105,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             ),
             body: SafeArea(
               top: false,
-              child: Stack(
-                children: [
-                  pages[_selectedTab],
-
-                  // LIVE NOTIFICATION OVERLAY (Directly notifies admin's phone with FASTER app open)
-                  if (_activeAlertBanner != null)
-                    Positioned(
-                      top: 10,
-                      left: 14,
-                      right: 14,
-                      child: _buildLiveAlertNotificationBanner(_activeAlertBanner!, dark),
-                    ),
-                ],
-              ),
+              child: pages[_selectedTab],
             ),
             bottomNavigationBar: _AdminGlassBottomNavBar(
               currentIndex: _selectedTab,
@@ -157,116 +114,6 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
           ),
         );
       },
-    );
-  }
-
-  Widget _buildLiveAlertNotificationBanner(DistressSignal signal, bool dark) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFB71C1C).withValues(alpha: 0.95),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFFFD54F), width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.5),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFFFD54F),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.crisis_alert, color: Color(0xFFB71C1C), size: 20),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '🚨 LIVE DISTRESS ALERT RECEIVED!',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.5,
-                            color: Color(0xFFFFD54F),
-                          ),
-                        ),
-                        Text(
-                          '${signal.studentName} at ${signal.roomName} (${signal.floor == 0 ? "Ground Floor" : "2nd Floor"})',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          'ID: ${signal.studentId} • ${signal.program} • ${signal.reqTime}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.white70,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white70, size: 18),
-                    onPressed: _dismissAlert,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () => _viewAlertOnMap(signal),
-                      icon: const Icon(Icons.map, size: 16),
-                      label: const Text(
-                        'VIEW ON MAP',
-                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11.5),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFFB71C1C),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: _dismissAlert,
-                    child: const Text(
-                      'DISMISS',
-                      style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 11),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

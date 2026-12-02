@@ -33,7 +33,7 @@ void main() {
 
     expect(find.byType(TermsAndConditionsScreen), findsOneWidget);
     expect(find.text('Terms & Conditions'), findsOneWidget);
-    expect(find.text('FASTer: FAST Emergency Response'), findsOneWidget);
+    expect(find.text('FAST-ER: FAST Emergency Response'), findsOneWidget);
 
     // Declining/closing returns to Log In (cannot skip ToS)
     await tester.tap(find.byKey(const ValueKey('tos_decline_button')));
@@ -55,7 +55,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('All rights reserved. FASTer'), findsOneWidget);
+    expect(find.text('All rights reserved. FAST-ER'), findsOneWidget);
     expect(acceptBtn, findsOneWidget);
     expect(scrollTopBtn, findsOneWidget);
 
@@ -375,7 +375,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Email is not verified yet. Please click the verification link in your @cvsu.edu.ph inbox, then tap again.',
+        'Email is not verified yet. Please click the verification link in your email inbox, then tap again.',
       ),
       findsOneWidget,
     );
@@ -731,7 +731,8 @@ void main() {
     expect(find.text('Distress History'), findsOneWidget);
     expect(find.textContaining('No emergency records found'), findsOneWidget);
 
-    // 5. Transmit a live distress signal from student to verify real-time Admin UI reflection
+    // 5. Transmit a live distress signal from student to verify Admin native push notification
+    PushNotificationService.resetForTest();
     await DistressSyncService.sendDistressSignal(
       studentId: '202600816',
       studentName: 'Juan A. Dela Cruz',
@@ -746,13 +747,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify live alert notification banner pops up
-    expect(find.textContaining('LIVE DISTRESS ALERT'), findsOneWidget);
-    expect(find.textContaining('Juan A. Dela Cruz'), findsWidgets);
-    expect(find.textContaining('ComLab 1'), findsWidgets);
+    // Verify old in-app floating alert banner is completely replaced by native push notification
+    expect(find.textContaining('LIVE DISTRESS ALERT'), findsNothing);
+    expect(PushNotificationService.testNotificationLog.length, 1);
+    final adminPush = PushNotificationService.testNotificationLog.first;
+    expect(adminPush.target, 'admin');
+    expect(adminPush.eventType, 'distress');
+    expect(adminPush.title, contains('DISTRESS SIGNAL'));
+    expect(adminPush.body, contains('Juan A. Dela Cruz'));
+    expect(adminPush.body, contains('ComLab 1'));
 
-    // Tap VIEW ON MAP from alert notification
-    await tester.tap(find.text('VIEW ON MAP'));
+    // Navigate to HOME tab and verify beacon is displayed on HOME map tab
+    await tester.tap(find.text('HOME'));
     await tester.pumpAndSettle();
 
     // Verify beacon is now displayed on HOME map tab
@@ -892,5 +898,350 @@ void main() {
     expect(clusterThree.length, 1);
     expect(clusterThree.first.count, 3);
     expect(clusterThree.first.pulseColor, const Color(0xFFE50914)); // Red for 3+
+  });
+
+  testWidgets('PseudoLoadingScreen displays 1000ms themed loading circle in both Light & Dark mode',
+      (WidgetTester tester) async {
+    // 1. Dark Mode
+    appThemeMode.value = ThemeMode.dark;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PseudoLoadingScreen(
+          destination: Scaffold(body: Center(child: Text('Destination Ready'))),
+          message: 'Loading Dark...',
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('pseudo_loading_indicator')), findsOneWidget);
+    expect(find.text('Loading Dark...'), findsOneWidget);
+    expect(find.text('Destination Ready'), findsNothing);
+
+    // Still showing at 800ms (total elapsed 1000ms triggers transition)
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('Destination Ready'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(find.text('Destination Ready'), findsOneWidget);
+
+    // 2. Light Mode
+    appThemeMode.value = ThemeMode.light;
+    await tester.pumpWidget(
+      const MaterialApp(
+        key: ValueKey('light_pseudo_loading_app'),
+        home: PseudoLoadingScreen(
+          destination: Scaffold(body: Center(child: Text('Light Done'))),
+          message: 'Loading Light...',
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('pseudo_loading_indicator')), findsOneWidget);
+    expect(find.text('Loading Light...'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pumpAndSettle();
+    expect(find.text('Light Done'), findsOneWidget);
+
+    // Restore default dark theme
+    appThemeMode.value = ThemeMode.dark;
+  });
+
+  testWidgets('User receives native push notifications (replacing in-app banner) when Admin dispatches team and resolves signal',
+      (WidgetTester tester) async {
+    DistressSyncService.resetUserFeedbackForSession();
+    PushNotificationService.resetForTest();
+    currentStudent = kDefaultStudentProfile;
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: HomePage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Verify in-app feedback banner is not rendered
+    expect(find.text('Distress Signal Active'), findsNothing);
+    expect(find.text('FAST Team Dispatched!'), findsNothing);
+    expect(find.text('Emergency Signal Resolved'), findsNothing);
+
+    // 1. User sends a distress signal -> no in-app banner & no admin push on user's own session
+    await DistressSyncService.sendDistressSignal(
+      studentId: currentStudent.studentId,
+      studentName: currentStudent.fullName,
+      program: currentStudent.program,
+      yearLevel: currentStudent.yearLevel,
+      phoneNumber: currentStudent.phoneNumber,
+      roomName: 'ROOM 107 COM LAB',
+      floor: 0,
+      posX: 0.70,
+      posY: 0.45,
+      emergencyType: 'Emergency Distress Call',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Distress Signal Active'), findsNothing);
+    expect(
+      PushNotificationService.testNotificationLog.where((n) => n.target == 'admin'),
+      isEmpty,
+    );
+
+    // 2. Admin taps DISPATCH TEAM -> User receives native DISPATCHED push notification
+    await DistressSyncService.dispatchDistressSignal(currentStudent.studentId);
+    await tester.pumpAndSettle();
+
+    expect(find.text('FAST Team Dispatched!'), findsNothing); // Replaced in-app banner
+    final dispatchedNotifs = PushNotificationService.testNotificationLog
+        .where((n) => n.target == 'user' && n.eventType == 'dispatched')
+        .toList();
+    expect(dispatchedNotifs.length, 1);
+    expect(dispatchedNotifs.first.title, 'FAST Team Dispatched!');
+    expect(dispatchedNotifs.first.body, contains('ROOM 107 COM LAB'));
+
+    // 3. Admin taps RESOLVE -> User receives native RESOLVED push notification
+    await DistressSyncService.resolveDistressSignal(currentStudent.studentId);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Emergency Signal Resolved'), findsNothing); // Replaced in-app banner
+    final resolvedNotifs = PushNotificationService.testNotificationLog
+        .where((n) => n.target == 'user' && n.eventType == 'resolved')
+        .toList();
+    expect(resolvedNotifs.length, 1);
+    expect(resolvedNotifs.first.title, 'Emergency Signal Resolved');
+    expect(resolvedNotifs.first.body, contains('ROOM 107 COM LAB'));
+  });
+
+  testWidgets('Stakeholder options enforce Student (9-digit BIGINT), Faculty (10-char VARCHAR + Departments), and Staff (10-char VARCHAR + Categories)',
+      (WidgetTester tester) async {
+    // Unit-level constraint verification
+    expect(StakeholderType.student.validateId('20260123'), isNotNull); // 8 digits rejected
+    expect(StakeholderType.student.validateId('2026012345'), isNotNull); // 10 digits rejected
+    expect(StakeholderType.student.validateId('20260123A'), isNotNull); // non-numeric rejected
+    expect(StakeholderType.student.validateId('202601234'), isNull); // 9 digits BIGINT valid
+
+    expect(StakeholderType.faculty.validateId('FAC202601'), isNotNull); // 9 chars rejected
+    expect(StakeholderType.faculty.validateId('FAC 202601'), isNotNull); // spaces rejected
+    expect(StakeholderType.faculty.validateId('FAC2026001'), isNull); // 10 chars VARCHAR valid
+
+    expect(StakeholderType.staff.validateId('STF202601'), isNotNull); // 9 chars rejected
+    expect(StakeholderType.staff.validateId('STF2026001'), isNull); // 10 chars VARCHAR valid
+
+    // Verify exact Department & Staff Category lists
+    expect(
+      kFacultyDepartments,
+      equals(['IT/ CS', 'TELDAS', 'BA/BM', 'HM', 'Admin Office']),
+    );
+    expect(
+      kStaffCategories,
+      equals([
+        'Registrar',
+        'Security',
+        'Medical',
+        'Cashier',
+        'Library',
+        'School Keeper',
+        'Management Information System (MIS)',
+        'Canteen',
+      ]),
+    );
+
+    // Service-level signup verification for Faculty & Staff (any valid email allowed; Students remain @cvsu.edu.ph only)
+    final studentGmailVerify = await FirebaseEmailAuthService.sendVerificationEmail(
+      email: 'student.test@gmail.com',
+      password: 'password123',
+      stakeholderType: StakeholderType.student,
+    );
+    expect(studentGmailVerify.isSuccess, isFalse);
+
+    final facultyGmailVerify = await FirebaseEmailAuthService.sendVerificationEmail(
+      email: 'elena.reyes@gmail.com',
+      password: 'password123',
+      stakeholderType: StakeholderType.faculty,
+    );
+    expect(facultyGmailVerify.isSuccess, isTrue);
+
+    final staffYahooVerify = await FirebaseEmailAuthService.sendVerificationEmail(
+      email: 'roberto.cruz@yahoo.com',
+      password: 'password123',
+      stakeholderType: StakeholderType.staff,
+    );
+    expect(staffYahooVerify.isSuccess, isTrue);
+
+    final facRes = await SupabaseService.signUp(
+      studentId: 'FAC2026001',
+      firstName: 'Elena',
+      middleInitial: 'M',
+      lastName: 'Reyes',
+      program: 'IT/ CS',
+      yearLevel: 'Faculty',
+      section: 'N',
+      username: 'prof_elena',
+      password: 'password123',
+      email: 'elena.reyes@gmail.com',
+      stakeholderType: StakeholderType.faculty,
+    );
+    expect(facRes.isSuccess, isTrue);
+    expect(facRes.student?.userRole, 'FACULTY');
+    expect(facRes.student?.studentId, 'FAC2026001');
+    expect(facRes.student?.program, 'IT/ CS');
+    expect(facRes.student?.email, 'elena.reyes@gmail.com');
+
+    final staffRes = await SupabaseService.signUp(
+      studentId: 'STF2026001',
+      firstName: 'Roberto',
+      middleInitial: 'G',
+      lastName: 'Cruz',
+      program: 'Management Information System (MIS)',
+      yearLevel: 'Staff',
+      section: 'N',
+      username: 'staff_roberto',
+      password: 'password123',
+      email: 'roberto.cruz@yahoo.com',
+      stakeholderType: StakeholderType.staff,
+    );
+    expect(staffRes.isSuccess, isTrue);
+    expect(staffRes.student?.userRole, 'STAFF');
+    expect(staffRes.student?.studentId, 'STF2026001');
+    expect(staffRes.student?.program, 'Management Information System (MIS)');
+    expect(staffRes.student?.email, 'roberto.cruz@yahoo.com');
+
+    // UI verification: switching stakeholder selector updates ID hint, dropdown options, & hides Year/Section
+    await tester.pumpWidget(const CardApp());
+    await tester.pump(const Duration(milliseconds: 3000));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Create an Account?'));
+    await tester.pumpAndSettle();
+    await acceptTermsAndConditions(tester);
+
+    expect(find.byKey(const ValueKey('stakeholder_student')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stakeholder_faculty')), findsOneWidget);
+    expect(find.byKey(const ValueKey('stakeholder_staff')), findsOneWidget);
+    expect(find.text('• Student ID: 9 digits only (BIGINT)'), findsOneWidget);
+    expect(find.text('Select Degree Program'), findsOneWidget);
+    expect(find.text('Year Level'), findsOneWidget);
+    expect(find.text('Student Username'), findsOneWidget);
+    expect(find.text('Student Password'), findsOneWidget);
+
+    // Switch to Faculty -> Departments dropdown & Faculty credentials labels
+    await tester.tap(find.byKey(const ValueKey('stakeholder_faculty')));
+    await tester.pumpAndSettle();
+    expect(find.text('• Faculty ID: 10 characters (VARCHAR)'), findsOneWidget);
+    expect(find.text('Enter Faculty ID (10 chars)'), findsOneWidget);
+    expect(find.text('Select Department'), findsOneWidget);
+    expect(find.text('Year Level'), findsNothing);
+    expect(find.text('Faculty Username'), findsOneWidget);
+    expect(find.text('Faculty Password'), findsOneWidget);
+
+    await tester.tap(find.text('Select Department'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('IT/ CS'), findsWidgets);
+    expect(find.text('TELDAS'), findsWidgets);
+    expect(find.text('BA/BM'), findsWidgets);
+    expect(find.text('HM'), findsWidgets);
+    expect(find.text('Admin Office'), findsWidgets);
+    await tester.tap(find.text('IT/ CS').last);
+    await tester.pumpAndSettle();
+
+    // Switch to Staff -> Staff Categories dropdown & Staff credentials labels
+    await tester.tap(find.byKey(const ValueKey('stakeholder_staff')));
+    await tester.pumpAndSettle();
+    expect(find.text('• Staff ID: 10 characters (VARCHAR)'), findsOneWidget);
+    expect(find.text('Enter Staff ID (10 chars)'), findsOneWidget);
+    expect(find.text('Select Staff Category'), findsOneWidget);
+    expect(find.text('Year Level'), findsNothing);
+    expect(find.text('Staff Username'), findsOneWidget);
+    expect(find.text('Staff Password'), findsOneWidget);
+
+    await tester.tap(find.text('Select Staff Category'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('Registrar'), findsWidgets);
+    expect(find.text('Security'), findsWidgets);
+    expect(find.text('Medical'), findsWidgets);
+    expect(find.text('Cashier'), findsWidgets);
+    expect(find.text('Library'), findsWidgets);
+    expect(find.text('School Keeper'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('Canteen'),
+      120.0,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Management Information System (MIS)'), findsWidgets);
+    expect(find.text('Canteen'), findsWidgets);
+    await tester.tap(find.text('Canteen').last);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Forgot Password dialog closes cleanly without controller disposal crash & Sign Up rejects password identical to username',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const CardApp());
+    await tester.pump(const Duration(milliseconds: 3000));
+    await tester.pumpAndSettle();
+
+    // 1. Open Forgot Password dialog, validate malformed email rejection, then submit valid email
+    await tester.tap(find.text('Forgot Password?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset Password'), findsOneWidget);
+
+    final emailField = find.byKey(const ValueKey('forgot_password_email_field'));
+    final sendBtn = find.byKey(const ValueKey('forgot_password_send_btn'));
+
+    await tester.enterText(emailField, 'not-an-email');
+    await tester.tap(sendBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+
+    await tester.enterText(emailField, 'juandelacruz@cvsu.edu.ph');
+    await tester.tap(sendBtn);
+    await tester.pumpAndSettle();
+
+    // Dialog dismissed cleanly with zero framework assertion errors & SnackBar visible
+    expect(find.text('Reset Password'), findsNothing);
+    expect(
+      find.textContaining('Password reset email sent to juandelacruz@cvsu.edu.ph'),
+      findsOneWidget,
+    );
+
+    // 2. Service-level check: exact username cannot be used as password
+    final samePwdRes = await SupabaseService.signUp(
+      studentId: '202611111',
+      firstName: 'Test',
+      middleInitial: 'A',
+      lastName: 'User',
+      program: '(BSCS) Bachelor of Science in Computer Science',
+      yearLevel: '1st Year',
+      section: 'Section A',
+      username: 'sameuser123',
+      password: 'sameuser123',
+      email: 'test.same@cvsu.edu.ph',
+    );
+    expect(samePwdRes.isSuccess, isFalse);
+    expect(samePwdRes.errorMessage, 'Password cannot be the same as your username.');
+
+    // 3. UI check on Sign Up Step 1: exact username typed cannot be used as password
+    await tester.tap(find.text('Create an Account?'));
+    await tester.pumpAndSettle();
+    await acceptTermsAndConditions(tester);
+
+    final usernameField = find.widgetWithText(TextField, 'Student Username');
+    final passwordField = find.widgetWithText(TextField, 'Student Password');
+    await tester.ensureVisible(usernameField);
+    await tester.enterText(usernameField, 'myusername99');
+    await tester.ensureVisible(passwordField);
+    await tester.enterText(passwordField, 'myusername99');
+
+    final continueBtn = find.widgetWithText(ElevatedButton, 'CONTINUE TO VERIFICATION');
+    await tester.ensureVisible(continueBtn);
+    await tester.tap(continueBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Password cannot be the same as your username.'), findsOneWidget);
+    expect(find.text('• Password cannot be identical to your username'), findsOneWidget);
   });
 }

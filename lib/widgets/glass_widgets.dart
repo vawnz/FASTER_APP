@@ -321,3 +321,146 @@ class _NavBarItemData {
     required this.selectedIcon,
   });
 }
+
+/// 1000ms themed pseudo loading screen matching both Light Mode and Dark Mode.
+/// Displays a centered loading circle and transitions smoothly to [destination].
+class PseudoLoadingScreen extends StatefulWidget {
+  final Widget destination;
+  final String message;
+  final Duration duration;
+
+  const PseudoLoadingScreen({
+    super.key,
+    required this.destination,
+    this.message = 'Loading...',
+    this.duration = const Duration(milliseconds: 1000),
+  });
+
+  @override
+  State<PseudoLoadingScreen> createState() => _PseudoLoadingScreenState();
+}
+
+class _PseudoLoadingScreenState extends State<PseudoLoadingScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(widget.duration, () {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          pageBuilder: (_, _, _) => widget.destination,
+          transitionsBuilder: (_, anim, _, child) =>
+              FadeTransition(opacity: anim, child: child),
+          transitionDuration: const Duration(milliseconds: 280),
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: appThemeMode,
+      builder: (context, _, _) {
+        final dark = isGlassDark(context);
+
+        return GlassBackground(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 30,
+                      vertical: 26,
+                    ),
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0xCC141620)
+                          : Colors.white.withValues(alpha: 0.90),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: dark
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : Colors.black.withValues(alpha: 0.08),
+                        width: 1.0,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: dark
+                              ? Colors.black.withValues(alpha: 0.45)
+                              : Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 22,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: CircularProgressIndicator(
+                            key: const ValueKey('pseudo_loading_indicator'),
+                            strokeWidth: 3.6,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              dark ? const Color(0xFFE50914) : kGoogleRed,
+                            ),
+                            backgroundColor: dark
+                                ? Colors.white.withValues(alpha: 0.12)
+                                : const Color(0xFFDF0D18).withValues(alpha: 0.14),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          widget.message,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.90)
+                                : const Color(0xFF16181F),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Navigates to [destination] through a 1000ms themed [PseudoLoadingScreen].
+void navigateWithPseudoLoading(
+  BuildContext context, {
+  required Widget destination,
+  String message = 'Loading...',
+  bool clearStack = false,
+}) {
+  final route = PageRouteBuilder(
+    pageBuilder: (_, _, _) => PseudoLoadingScreen(
+      destination: destination,
+      message: message,
+      duration: const Duration(milliseconds: 1000),
+    ),
+    transitionsBuilder: (_, anim, _, child) =>
+        FadeTransition(opacity: anim, child: child),
+    transitionDuration: const Duration(milliseconds: 200),
+  );
+
+  if (clearStack) {
+    Navigator.of(context).pushAndRemoveUntil(route, (_) => false);
+  } else {
+    Navigator.of(context).pushReplacement(route);
+  }
+}

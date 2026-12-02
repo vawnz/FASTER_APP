@@ -93,6 +93,10 @@ class _AdminHomeTabState extends State<AdminHomeTab>
     setState(() {
       signal.status = DistressStatus.dispatched;
     });
+    DistressSyncService.dispatchDistressSignal(
+      signal.studentId,
+      signalId: signal.id,
+    );
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

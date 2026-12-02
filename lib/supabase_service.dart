@@ -1,8 +1,16 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'main.dart' show StudentProfile, kStudentPrograms;
+import 'main.dart'
+    show
+        StakeholderType,
+        StakeholderTypeMeta,
+        StudentProfile,
+        kFacultyDepartments,
+        kStaffCategories,
+        kStudentPrograms;
 import 'modules/admin/models/distress_signal.dart';
+import 'services/firebase_email_auth_service.dart';
 
 class AuthResult {
   final bool isSuccess;
@@ -108,11 +116,11 @@ class SupabaseService {
     return program.length > 30 ? program.substring(0, 30) : program;
   }
 
-  /// Converts database program code (e.g. "BSCS") to the full display name
+  /// Converts database program/department/category code (e.g. "BSCS", "MIS") to the full display name
   static String codeToProgram(String code) {
     final clean = code.trim().toUpperCase();
-    for (final prog in kStudentPrograms) {
-      if (prog.toUpperCase().contains('($clean)')) {
+    for (final prog in [...kStudentPrograms, ...kFacultyDepartments, ...kStaffCategories]) {
+      if (prog.toUpperCase() == clean || prog.toUpperCase().contains('($clean)')) {
         return prog;
       }
     }
@@ -154,10 +162,27 @@ class SupabaseService {
   /// Institutional CvSU email domain constraint for student registration
   static const String kCvsuEmailDomain = '@cvsu.edu.ph';
 
+  /// Validates any standard email format (used for Faculty & Staff sign-up and password reset)
+  static bool isValidEmail(String email) {
+    final normalized = email.trim().toLowerCase();
+    return RegExp(r'^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$').hasMatch(normalized);
+  }
+
   /// Validates that an email is properly formatted and ends with `@cvsu.edu.ph`
   static bool isValidCvsuEmail(String email) {
     final normalized = email.trim().toLowerCase();
     return RegExp(r'^[a-z0-9._%+-]+@cvsu\.edu\.ph$').hasMatch(normalized);
+  }
+
+  /// Students must use an official `@cvsu.edu.ph` email; Faculty & Staff can use any valid email.
+  static bool isValidEmailForStakeholder(
+    String email,
+    StakeholderType stakeholderType,
+  ) {
+    if (stakeholderType == StakeholderType.student) {
+      return isValidCvsuEmail(email);
+    }
+    return isValidEmail(email);
   }
 
   /// Maps a Supabase `fast_stud_info` record into a [StudentProfile]
@@ -266,6 +291,8 @@ class SupabaseService {
       try {
         int? idNum = int.tryParse(cleanId);
         String matchedEmail = '';
+        String? resolvedStakeholderId;
+        String? resolvedStakeholderRole;
 
         // If user entered a CvSU email, resolve stud_id from the separate fast_stud_email table
         if (cleanId.contains('@')) {
@@ -283,6 +310,24 @@ class SupabaseService {
           } catch (e) {
             debugPrint('[FASTER] fast_stud_email lookup notice: $e');
           }
+        } else if (idNum == null && cleanId.length == 10) {
+          // Check separate fast_stakeholder_info table for 10-char VARCHAR Instructor/Faculty ID
+          try {
+            final stakeRow = await cli
+                .from('fast_stakeholder_info')
+                .select('stud_id_ref, stakeholder_id, stakeholder_type, email')
+                .eq('stakeholder_id', cleanId)
+                .maybeSingle();
+            if (stakeRow != null) {
+              idNum = int.tryParse(stakeRow['stud_id_ref']?.toString() ?? '');
+              resolvedStakeholderId = stakeRow['stakeholder_id']?.toString();
+              resolvedStakeholderRole = stakeRow['stakeholder_type']?.toString();
+              matchedEmail = stakeRow['email']?.toString() ?? matchedEmail;
+            }
+          } catch (e) {
+            debugPrint('[FASTER] fast_stakeholder_info lookup notice: $e');
+          }
+          idNum ??= toNumericDbId(cleanId);
         }
 
         var query = cli.from('fast_stud_info').select();
@@ -295,17 +340,75 @@ class SupabaseService {
         final List<dynamic> records = await query;
         if (records.isNotEmpty) {
           final record = records.first as Map<String, dynamic>;
-          final dbPassword = record['stud_password']?.toString() ?? '';
-          if (dbPassword != password) {
-            return const AuthResult.failure('Incorrect password. Please try again.');
-          }
-
           final recordStudId = int.tryParse(record['stud_id']?.toString() ?? '');
           if (matchedEmail.isEmpty && recordStudId != null) {
             matchedEmail = await fetchStudentEmail(recordStudId);
           }
 
-          final student = studentFromDb(record, email: matchedEmail);
+          // Check password against DB; if mismatch and user reset via Firebase Forgot Password,
+          // verify against Firebase Auth and sync the updated password back to Supabase.
+          final dbPassword = record['stud_password']?.toString() ?? '';
+          if (dbPassword != password) {
+            bool firebaseVerifiedNewPwd = false;
+            if (matchedEmail.isNotEmpty) {
+              final fbUid = await FirebaseEmailAuthService.signInWithEmail(
+                email: matchedEmail,
+                password: password,
+              );
+              if (fbUid != null && fbUid.isNotEmpty) {
+                firebaseVerifiedNewPwd = true;
+                if (recordStudId != null) {
+                  try {
+                    await cli
+                        .from('fast_stud_info')
+                        .update({
+                          'stud_password':
+                              password.length > 30 ? password.substring(0, 30) : password,
+                        })
+                        .eq('stud_id', recordStudId);
+                  } catch (syncErr) {
+                    debugPrint('[FASTER] Password sync after Firebase reset notice: $syncErr');
+                  }
+                }
+              }
+            }
+            if (!firebaseVerifiedNewPwd) {
+              return const AuthResult.failure('Incorrect password. Please try again.');
+            }
+          }
+
+          // Enrich with native 10-char VARCHAR stakeholder ID if registered in fast_stakeholder_info
+          if (resolvedStakeholderId == null && recordStudId != null) {
+            try {
+              final stakeRow = await cli
+                  .from('fast_stakeholder_info')
+                  .select('stakeholder_id, stakeholder_type')
+                  .eq('stud_id_ref', recordStudId)
+                  .maybeSingle();
+              if (stakeRow != null) {
+                resolvedStakeholderId = stakeRow['stakeholder_id']?.toString();
+                resolvedStakeholderRole = stakeRow['stakeholder_type']?.toString();
+              }
+            } catch (_) {}
+          }
+
+          final baseStudent = studentFromDb(record, email: matchedEmail);
+          final student = (resolvedStakeholderId != null || resolvedStakeholderRole != null)
+              ? StudentProfile(
+                  studentId: resolvedStakeholderId ?? baseStudent.studentId,
+                  firstName: baseStudent.firstName,
+                  middleInitial: baseStudent.middleInitial,
+                  lastName: baseStudent.lastName,
+                  program: baseStudent.program,
+                  yearLevel: baseStudent.yearLevel,
+                  section: baseStudent.section,
+                  username: baseStudent.username,
+                  email: baseStudent.email,
+                  phoneNumber: baseStudent.phoneNumber,
+                  userRole: resolvedStakeholderRole ?? baseStudent.userRole,
+                )
+              : baseStudent;
+
           // Cache locally for offline resilience
           final localUser = _LocalUser(profile: student, password: password);
           _localUsers[student.studentId] = localUser;
@@ -320,23 +423,41 @@ class SupabaseService {
       }
     }
 
-    return AuthResult.failure('No Student Account Found for "$identifier".');
+    return AuthResult.failure('No Account Found for "$identifier".');
   }
 
-  /// Checks if a Student ID or Username is already registered in `fast_stud_info`.
-  /// Returns a map with optional `'studentIdError'` and `'usernameError'` messages.
+  /// Checks if a Stakeholder ID or Username is already registered in `fast_stud_info`
+  /// or `fast_stakeholder_info`.
   static Future<Map<String, String>> checkStudentAvailability({
     required String studentId,
     required String username,
+    StakeholderType stakeholderType = StakeholderType.student,
   }) async {
     final errors = <String, String>{};
     final cli = client;
     if (!isConfigured || cli == null) return errors;
 
-    final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
+    final trimmedId = studentId.trim();
+    final int? idNum = toNumericDbId(trimmedId);
     final cleanUser = username.trim();
 
-    if (idNum != null) {
+    if (stakeholderType != StakeholderType.student && trimmedId.isNotEmpty) {
+      try {
+        final existingStake = await cli
+            .from('fast_stakeholder_info')
+            .select('stakeholder_id')
+            .eq('stakeholder_id', trimmedId)
+            .maybeSingle();
+        if (existingStake != null) {
+          errors['studentIdError'] =
+              '${stakeholderType.label} ID $trimmedId is already registered. Please log in instead.';
+        }
+      } catch (e) {
+        debugPrint('[FASTER] fast_stakeholder_info ID availability check notice: $e');
+      }
+    }
+
+    if (!errors.containsKey('studentIdError') && idNum != null) {
       try {
         final existingId = await cli
             .from('fast_stud_info')
@@ -345,7 +466,7 @@ class SupabaseService {
             .maybeSingle();
         if (existingId != null) {
           errors['studentIdError'] =
-              'Student ID $studentId is already registered. Please log in instead.';
+              '${stakeholderType.label} ID $trimmedId is already registered. Please log in instead.';
         }
       } catch (e) {
         debugPrint('[FASTER] fast_stud_info stud_id availability check notice: $e');
@@ -389,7 +510,60 @@ class SupabaseService {
     }
   }
 
-  /// Register new student into Supabase (`fast_stud_info` + separate `fast_stud_email` table) and local cache
+  /// Fetches `fast_stud_email` + stored password from `fast_stud_info` for password reset sync
+  static Future<Map<String, dynamic>?> fetchEmailResetContext(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final cli = client;
+    if (!isConfigured || cli == null) return null;
+    try {
+      final emailRow = await cli
+          .from('fast_stud_email')
+          .select('stud_id, firebase_uid, stud_email')
+          .eq('stud_email', cleanEmail)
+          .maybeSingle();
+      if (emailRow == null) return null;
+
+      final studId = int.tryParse(emailRow['stud_id']?.toString() ?? '');
+      String? storedPassword;
+      if (studId != null) {
+        final infoRow = await cli
+            .from('fast_stud_info')
+            .select('stud_password')
+            .eq('stud_id', studId)
+            .maybeSingle();
+        storedPassword = infoRow?['stud_password']?.toString();
+      }
+      return {
+        'stud_id': studId,
+        'firebase_uid': emailRow['firebase_uid']?.toString(),
+        'stud_password': storedPassword,
+      };
+    } catch (e) {
+      debugPrint('[FASTER] fetchEmailResetContext notice: $e');
+      return null;
+    }
+  }
+
+  /// Updates `firebase_uid` on `fast_stud_email` after provisioning/linking a Firebase Auth user
+  static Future<void> updateFirebaseUidForEmail(
+    String email,
+    String firebaseUid,
+  ) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final cli = client;
+    if (!isConfigured || cli == null || firebaseUid.isEmpty) return;
+    try {
+      await cli
+          .from('fast_stud_email')
+          .update({'firebase_uid': firebaseUid})
+          .eq('stud_email', cleanEmail);
+    } catch (e) {
+      debugPrint('[FASTER] updateFirebaseUidForEmail notice: $e');
+    }
+  }
+
+  /// Register new stakeholder (Student 9-digit BIGINT, Instructor/Faculty 10-char VARCHAR)
+  /// into Supabase (`fast_stud_info`, `fast_stud_email`, and `fast_stakeholder_info` when applicable).
   static Future<AuthResult> signUp({
     required String studentId,
     required String firstName,
@@ -401,13 +575,30 @@ class SupabaseService {
     required String username,
     required String password,
     required String email,
+    StakeholderType stakeholderType = StakeholderType.student,
     String phoneNumber = 'N/A',
     String? firebaseUid,
     bool emailVerified = false,
   }) async {
+    final cleanId = studentId.trim();
+    final idErr = stakeholderType.validateId(cleanId);
+    if (idErr != null) {
+      return AuthResult.failure(idErr);
+    }
+
+    if (username.trim().isNotEmpty && password == username.trim()) {
+      return const AuthResult.failure(
+        'Password cannot be the same as your username.',
+      );
+    }
+
     final cleanEmail = email.trim().toLowerCase();
-    if (!isValidCvsuEmail(cleanEmail)) {
-      return const AuthResult.failure('Email must be a valid @cvsu.edu.ph address.');
+    if (!isValidEmailForStakeholder(cleanEmail, stakeholderType)) {
+      return AuthResult.failure(
+        stakeholderType == StakeholderType.student
+            ? 'Email must be a valid @cvsu.edu.ph address.'
+            : 'Please enter a valid email address.',
+      );
     }
 
     final miFormatted = (middleInitial.isEmpty ||
@@ -417,7 +608,7 @@ class SupabaseService {
         : (middleInitial.endsWith('.') ? middleInitial : '$middleInitial.');
 
     final student = StudentProfile(
-      studentId: studentId,
+      studentId: cleanId,
       firstName: firstName,
       middleInitial: miFormatted,
       lastName: lastName,
@@ -427,7 +618,7 @@ class SupabaseService {
       username: username,
       email: cleanEmail,
       phoneNumber: phoneNumber,
-      userRole: 'STUDENT',
+      userRole: stakeholderType.dbRole,
     );
 
     final cli = client;
@@ -441,23 +632,26 @@ class SupabaseService {
               .eq('stud_email', cleanEmail)
               .maybeSingle();
           if (existingEmail != null) {
-            return const AuthResult.failure(
-              'This @cvsu.edu.ph email is already registered.',
+            return AuthResult.failure(
+              stakeholderType == StakeholderType.student
+                  ? 'This @cvsu.edu.ph email is already registered.'
+                  : 'This email address is already registered.',
             );
           }
         } catch (e) {
           debugPrint('[FASTER] fast_stud_email duplicate check notice: $e');
         }
 
-        final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
+        final int? idNum = toNumericDbId(cleanId);
         if (idNum == null) {
-          return const AuthResult.failure('Student ID must contain valid numbers.');
+          return AuthResult.failure('Invalid ${stakeholderType.label} ID.');
         }
 
-        // Pre-check duplicate Student ID or Username before writing to any table
+        // Pre-check duplicate Stakeholder ID or Username before writing to any table
         final availability = await checkStudentAvailability(
-          studentId: studentId,
+          studentId: cleanId,
           username: username,
+          stakeholderType: stakeholderType,
         );
         if (availability.containsKey('studentIdError')) {
           return AuthResult.failure(availability['studentIdError']);
@@ -475,10 +669,10 @@ class SupabaseService {
           'stud_user': username.length > 30 ? username.substring(0, 30) : username,
           'stud_password': password.length > 30 ? password.substring(0, 30) : password,
           'stud_program': programToCode(program),
-          'stud_yrlevel': yearLevel,
+          'stud_yrlevel': yearLevel.length > 20 ? yearLevel.substring(0, 20) : yearLevel,
           'stud_section': sectionToDb(section),
           'stud_phoneno': safePhone.length > 30 ? safePhone.substring(0, 30) : safePhone,
-          'user_role': 'STUDENT',
+          'user_role': stakeholderType.dbRole,
         };
 
         try {
@@ -486,8 +680,8 @@ class SupabaseService {
         } catch (insertErr) {
           final errStr = insertErr.toString();
           if (errStr.contains('23505') || errStr.toLowerCase().contains('duplicate key')) {
-            return const AuthResult.failure(
-              'This Student ID or Username is already registered. Please log in instead.',
+            return AuthResult.failure(
+              'This ${stakeholderType.label} ID or Username is already registered. Please log in instead.',
             );
           } else if (errStr.contains('user_role') || errStr.contains('PGRST204')) {
             final fallbackData = Map<String, dynamic>.from(dbData)..remove('user_role');
@@ -505,6 +699,25 @@ class SupabaseService {
           }
         }
 
+        // For Instructors and Faculty, also store their exact 10-char VARCHAR ID in fast_stakeholder_info
+        if (stakeholderType != StakeholderType.student) {
+          try {
+            await cli.from('fast_stakeholder_info').upsert({
+              'stakeholder_id': cleanId,
+              'stud_id_ref': idNum,
+              'stakeholder_type': stakeholderType.dbRole,
+              'first_name': firstName.length > 50 ? firstName.substring(0, 50) : firstName,
+              'middle_initial': miFormatted.length > 10 ? miFormatted.substring(0, 10) : miFormatted,
+              'last_name': lastName.length > 50 ? lastName.substring(0, 50) : lastName,
+              'department': program.length > 80 ? program.substring(0, 80) : program,
+              'username': username.length > 50 ? username.substring(0, 50) : username,
+              'email': cleanEmail,
+            }, onConflict: 'stakeholder_id');
+          } catch (stakeErr) {
+            debugPrint('[FASTER] fast_stakeholder_info upsert notice: $stakeErr');
+          }
+        }
+
         // Ensure a corresponding baseline record exists in fast_stud_record
         // (if the DB trigger on fast_stud_info did not already create one)
         try {
@@ -519,9 +732,9 @@ class SupabaseService {
               'stud_id': idNum,
               'stud_name': fullName.length > 90 ? fullName.substring(0, 90) : fullName,
               'stud_program': programToCode(program),
-              'stud_yrlevel': yearLevel,
+              'stud_yrlevel': yearLevel.length > 20 ? yearLevel.substring(0, 20) : yearLevel,
               'stud_section': sectionToDb(section),
-              'user_role': 'STUDENT',
+              'user_role': stakeholderType.dbRole,
               'stud_status': 'INACTIVE',
               'stud_reqtime': DateTime.now().toIso8601String(),
             });
@@ -549,7 +762,7 @@ class SupabaseService {
 
     // Save to local accounts immediately so user can always log in
     final localUser = _LocalUser(profile: student, password: password);
-    _localUsers[studentId] = localUser;
+    _localUsers[cleanId] = localUser;
     _localUsers[username] = localUser;
     _localUsers[cleanEmail] = localUser;
 
@@ -572,7 +785,7 @@ class SupabaseService {
   }) async {
     final cli = client;
     if (isConfigured && cli != null) {
-      final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
+      final int? idNum = toNumericDbId(studentId);
       final int safeId = idNum ?? 202601234;
 
       // 1. Ensure student exists in fast_stud_info to prevent foreign key error 23503
@@ -660,11 +873,72 @@ class SupabaseService {
     return true;
   }
 
+  /// Converts any stakeholder ID (9-digit Student BIGINT or 10-char Instructor/Faculty VARCHAR)
+  /// into a deterministic positive integer key compatible with `fast_stud_info.stud_id` (BIGINT).
+  static int? toNumericDbId(String rawId) {
+    final trimmed = rawId.trim();
+    if (trimmed.isEmpty) return null;
+    final direct = int.tryParse(trimmed);
+    if (direct != null) return direct;
+    // Deterministic positive 10-digit FNV-1a hash for alphanumeric VARCHAR IDs
+    int hash = 2166136261;
+    for (final unit in trimmed.toUpperCase().codeUnits) {
+      hash ^= unit;
+      hash = (hash * 16777619) & 0x7FFFFFFF;
+    }
+    return 9000000000 + (hash % 999999999);
+  }
+
+  /// Marks an active distress signal as DISPATCHED in Supabase so the user receives real-time feedback
+  static Future<bool> dispatchDistressSignal({
+    required String studentId,
+    String? signalId,
+  }) async {
+    final cli = client;
+    if (isConfigured && cli != null) {
+      final int? idNum = toNumericDbId(studentId);
+      try {
+        if (signalId != null && int.tryParse(signalId) != null) {
+          await cli
+              .from('fast_stud_record')
+              .update({'stud_status': 'DISPATCHED'})
+              .eq('id', int.parse(signalId));
+        }
+
+        if (idNum != null) {
+          await cli
+              .from('fast_stud_record')
+              .update({'stud_status': 'DISPATCHED'})
+              .eq('stud_id', idNum);
+          await cli
+              .from('fast_stud_info')
+              .update({
+                'is_distress': true,
+                'stud_status': 'DISPATCHED',
+              })
+              .eq('stud_id', idNum);
+        } else {
+          await cli
+              .from('fast_stud_info')
+              .update({
+                'is_distress': true,
+                'stud_status': 'DISPATCHED',
+              })
+              .eq('stud_user', studentId);
+        }
+      } catch (e) {
+        debugPrint('[FASTER] Notice dispatching distress signal: $e');
+      }
+    }
+
+    return true;
+  }
+
   /// Resolves an active distress signal
   static Future<bool> resolveDistressSignal({required String studentId, String? signalId}) async {
     final cli = client;
     if (isConfigured && cli != null) {
-      final int? idNum = int.tryParse(studentId.replaceAll(RegExp(r'\D'), ''));
+      final int? idNum = toNumericDbId(studentId);
       try {
         if (signalId != null && int.tryParse(signalId) != null) {
           await cli
@@ -702,7 +976,33 @@ class SupabaseService {
     return true;
   }
 
-  /// Fetches active distress signals
+  /// Fetches the latest distress status row for a specific user (for student-side feedback UI)
+  static Future<DistressSignal?> fetchUserLatestDistressRecord(String studentId) async {
+    final cli = client;
+    if (!isConfigured || cli == null) return null;
+    final int? idNum = toNumericDbId(studentId);
+    if (idNum == null) return null;
+
+    try {
+      final row = await cli
+          .from('fast_stud_record')
+          .select()
+          .eq('stud_id', idNum)
+          .order('stud_reqtime', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (row == null) return null;
+      final statusStr = (row['stud_status'] ?? '').toString().toUpperCase();
+      // Ignore plain initial 'INACTIVE' or non-emergency registration rows
+      if (statusStr == 'INACTIVE' || statusStr.isEmpty) return null;
+      return DistressSignal.fromMap(Map<String, dynamic>.from(row));
+    } catch (e) {
+      debugPrint('[FASTER] Notice fetching user latest distress status: $e');
+      return null;
+    }
+  }
+
+  /// Fetches active and dispatched distress signals
   static Future<List<DistressSignal>> fetchActiveDistressSignals() async {
     final cli = client;
     if (!isConfigured || cli == null) {
@@ -716,7 +1016,7 @@ class SupabaseService {
       final List<dynamic> records = await cli
           .from('fast_stud_record')
           .select()
-          .ilike('stud_status', '%ACTIVE%')
+          .or('stud_status.ilike.%ACTIVE%,stud_status.ilike.%DISPATCH%')
           .order('stud_reqtime', ascending: false);
 
       for (final r in records) {
@@ -771,5 +1071,46 @@ class SupabaseService {
     }
 
     return true;
+  }
+
+  /// Registers or updates a device FCM push notification token in `fast_device_tokens`
+  static Future<void> upsertDeviceToken({
+    required String studentId,
+    required String userRole,
+    required String fcmToken,
+    required String platform,
+  }) async {
+    final cli = client;
+    if (!isConfigured || cli == null) return;
+    if (fcmToken.trim().isEmpty || studentId.trim().isEmpty) return;
+
+    try {
+      await cli.from('fast_device_tokens').upsert({
+        'fcm_token': fcmToken.trim(),
+        'stud_id': studentId.trim(),
+        'stud_id_num': toNumericDbId(studentId),
+        'user_role': userRole.trim().toUpperCase(),
+        'platform': platform.trim().toLowerCase(),
+        'updated_at': DateTime.now().toIso8601String(),
+      }, onConflict: 'fcm_token');
+    } catch (e) {
+      debugPrint('[FASTER] Notice saving device push token: $e');
+    }
+  }
+
+  /// Removes a device FCM push token on Sign Out
+  static Future<void> deleteDeviceToken(String fcmToken) async {
+    final cli = client;
+    if (!isConfigured || cli == null) return;
+    if (fcmToken.trim().isEmpty) return;
+
+    try {
+      await cli
+          .from('fast_device_tokens')
+          .delete()
+          .eq('fcm_token', fcmToken.trim());
+    } catch (e) {
+      debugPrint('[FASTER] Notice removing device push token: $e');
+    }
   }
 }

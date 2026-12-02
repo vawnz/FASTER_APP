@@ -138,7 +138,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'FASTer: FAST Emergency Response',
+                            'FAST-ER: FAST Emergency Response',
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
@@ -147,7 +147,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                           ),
                           const SizedBox(height: 10),
                           _bodyParagraph(
-                            'Welcome to FASTer: Emergency Response ("FASTer"). Please read these Terms and Conditions ("Terms") carefully before using the application. By downloading, accessing, or using FASTer, you agree to be bound by these Terms.',
+                            'Welcome to FAST-ER: Emergency Response ("FAST-ER"). Please read these Terms and Conditions ("Terms") carefully before using the application. By downloading, accessing, or using FAST-ER, you agree to be bound by these Terms.',
                             bodyColor,
                           ),
 
@@ -158,13 +158,13 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                           ),
                           _labeledBullet(
                             'Supplementary Tool: ',
-                            'FASTer is designed to aid rescue operations during calamities by offering live GPS tracking, emergency contact quick access, and real-time connection with the FAST organization. It is not a complete replacement for primary national or local official emergency services.',
+                            'FAST-ER is designed to aid rescue operations during calamities by offering live GPS tracking, emergency contact quick access, and real-time connection with the FAST organization. It is not a complete replacement for primary national or local official emergency services.',
                             titleColor,
                             bodyColor,
                           ),
                           _labeledBullet(
                             'No Rescue Guarantee: ',
-                            'While FASTer aims to support end-to-end rescue coordination, submitting a distress request or pinning a location does not guarantee immediate rescue or medical intervention. Operations depend on third-party responders, weather conditions, network availability, and physical access constraints.',
+                            'While FAST-ER aims to support end-to-end rescue coordination, submitting a distress request or pinning a location does not guarantee immediate rescue or medical intervention. Operations depend on third-party responders, weather conditions, network availability, and physical access constraints.',
                             titleColor,
                             bodyColor,
                           ),
@@ -176,7 +176,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                           ),
                           _labeledBullet(
                             'Role-Based Access: ',
-                            'FASTer features separate user interfaces and access permissions based on whether an account is registered as a Regular User or a Registered Responder. You agree to access and use only the interface designated for your verified role.',
+                            'FAST-ER features separate user interfaces and access permissions based on whether an account is registered as a Regular User or a Registered Responder. You agree to access and use only the interface designated for your verified role.',
                             titleColor,
                             bodyColor,
                           ),
@@ -194,13 +194,13 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                           ),
                           _labeledBullet(
                             'Live GPS & Pin Location Tracking: ',
-                            'FASTer enables real-time location sharing and precise pin-dropping features. By activating an emergency request, you grant FASTer permission to broadcast your real-time GPS coordinates to authorized Registered Responders and designated emergency contacts.',
+                            'FAST-ER enables real-time location sharing and precise pin-dropping features. By activating an emergency request, you grant FAST-ER permission to broadcast your real-time GPS coordinates to authorized Registered Responders and designated emergency contacts.',
                             titleColor,
                             bodyColor,
                           ),
                           _labeledBullet(
                             'Emergency Contact Access: ',
-                            'FASTer provides quick access to your pre-saved emergency contacts to facilitate rapid communication during crisis situations. You are responsible for ensuring that your pre-saved contacts are correct.',
+                            'FAST-ER provides quick access to your pre-saved emergency contacts to facilitate rapid communication during crisis situations. You are responsible for ensuring that your pre-saved contacts are correct.',
                             titleColor,
                             bodyColor,
                           ),
@@ -279,7 +279,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                           ),
                           _labeledBullet(
                             'Cross-Platform Support: ',
-                            'FASTer is built to support iOS and Android operating systems.',
+                            'FAST-ER is built to support iOS and Android operating systems.',
                             titleColor,
                             bodyColor,
                           ),
@@ -302,7 +302,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                             titleColor,
                           ),
                           _bodyParagraph(
-                            'Your use of FASTer is subject to our Privacy Policy. By using FASTer, you acknowledge and consent to:',
+                            'Your use of FAST-ER is subject to our Privacy Policy. By using FAST-ER, you acknowledge and consent to:',
                             bodyColor,
                           ),
                           _plainBullet(
@@ -320,7 +320,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                             titleColor,
                           ),
                           _bodyParagraph(
-                            'To the maximum extent permitted by applicable law, FASTer, its developers, operators, and partners shall not be held liable for:',
+                            'To the maximum extent permitted by applicable law, FAST-ER, its developers, operators, and partners shall not be held liable for:',
                             bodyColor,
                           ),
                           _plainBullet(
@@ -346,7 +346,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
                             titleColor,
                           ),
                           _bodyParagraph(
-                            'We reserve the right to revise these Terms at any time to reflect operational, legal, or technical updates. Continued use of FASTer following any modifications constitutes acceptance of the updated Terms.',
+                            'We reserve the right to revise these Terms at any time to reflect operational, legal, or technical updates. Continued use of FAST-ER following any modifications constitutes acceptance of the updated Terms.',
                             bodyColor,
                           ),
 
@@ -362,7 +362,7 @@ class _TermsAndConditionsScreenState extends State<TermsAndConditionsScreen> {
 
                           const SizedBox(height: 10),
                           Text(
-                            'All rights reserved. FASTer',
+                            'All rights reserved. FAST-ER',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,

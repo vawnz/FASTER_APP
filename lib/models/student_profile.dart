@@ -1,3 +1,110 @@
+enum StakeholderType { student, faculty, staff }
+
+extension StakeholderTypeMeta on StakeholderType {
+  String get label {
+    switch (this) {
+      case StakeholderType.student:
+        return 'Student';
+      case StakeholderType.faculty:
+        return 'Faculty';
+      case StakeholderType.staff:
+        return 'Staff';
+    }
+  }
+
+  String get dbRole {
+    switch (this) {
+      case StakeholderType.student:
+        return 'STUDENT';
+      case StakeholderType.faculty:
+        return 'FACULTY';
+      case StakeholderType.staff:
+        return 'STAFF';
+    }
+  }
+
+  int get requiredIdLength => this == StakeholderType.student ? 9 : 10;
+
+  bool get isNumericOnly => this == StakeholderType.student;
+
+  String get idHint {
+    switch (this) {
+      case StakeholderType.student:
+        return 'Enter Student ID (e.g. 202601234)';
+      case StakeholderType.faculty:
+        return 'Enter Faculty ID (10 chars)';
+      case StakeholderType.staff:
+        return 'Enter Staff ID (10 chars)';
+    }
+  }
+
+  String get idConstraintNote {
+    switch (this) {
+      case StakeholderType.student:
+        return 'Student ID: 9 digits only (BIGINT)';
+      case StakeholderType.faculty:
+        return 'Faculty ID: 10 characters (VARCHAR)';
+      case StakeholderType.staff:
+        return 'Staff ID: 10 characters (VARCHAR)';
+    }
+  }
+
+  String get affiliationHint {
+    switch (this) {
+      case StakeholderType.student:
+        return 'Select Degree Program';
+      case StakeholderType.faculty:
+        return 'Select Department';
+      case StakeholderType.staff:
+        return 'Select Staff Category';
+    }
+  }
+
+  String get affiliationErrorText {
+    switch (this) {
+      case StakeholderType.student:
+        return 'Please select your degree program.';
+      case StakeholderType.faculty:
+        return 'Please select your department.';
+      case StakeholderType.staff:
+        return 'Please select your staff category.';
+    }
+  }
+
+  List<String> get affiliationOptions {
+    switch (this) {
+      case StakeholderType.student:
+        return kStudentPrograms;
+      case StakeholderType.faculty:
+        return kFacultyDepartments;
+      case StakeholderType.staff:
+        return kStaffCategories;
+    }
+  }
+
+  /// Validates an ID against this stakeholder's exact constraint.
+  /// Returns null if valid, or a user-facing error message if invalid.
+  String? validateId(String rawId) {
+    final trimmed = rawId.trim();
+    if (trimmed.isEmpty) {
+      return 'Please enter your $label ID.';
+    }
+    if (trimmed.contains(' ')) {
+      return '$label ID must not include spaces.';
+    }
+    if (this == StakeholderType.student) {
+      if (!RegExp(r'^\d{9}$').hasMatch(trimmed)) {
+        return 'Student ID must be exactly 9 digits (BIGINT).';
+      }
+    } else {
+      if (!RegExp(r'^[A-Za-z0-9_-]{10}$').hasMatch(trimmed)) {
+        return '$label ID must be exactly 10 characters (VARCHAR, no spaces).';
+      }
+    }
+    return null;
+  }
+}
+
 class StudentProfile {
   final String studentId;
   final String firstName;
@@ -60,6 +167,25 @@ const List<String> kStudentPrograms = [
   '(BSED-ECED) Bachelor of Early Childhood Education',
   '(BSHM) Bachelor of Science in Hospitality Management',
   '(BSBA) Bachelor of Science in Business Administration',
+];
+
+const List<String> kFacultyDepartments = [
+  'IT/ CS',
+  'TELDAS',
+  'BA/BM',
+  'HM',
+  'Admin Office',
+];
+
+const List<String> kStaffCategories = [
+  'Registrar',
+  'Security',
+  'Medical',
+  'Cashier',
+  'Library',
+  'School Keeper',
+  'Management Information System (MIS)',
+  'Canteen',
 ];
 
 const List<String> kYearLevels = [

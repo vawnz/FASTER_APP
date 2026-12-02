@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../models/student_profile.dart';
 import '../../services/firebase_email_auth_service.dart';
+import '../../services/push_notification_service.dart';
+import '../../widgets/glass_widgets.dart';
+import '../admin/services/distress_sync_service.dart';
 import '../auth/login_screen.dart';
 
 // ============================================================
@@ -84,7 +88,7 @@ class ProfilePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '@${currentStudent.username} • ID: ${currentStudent.studentId}',
+                            '@${currentStudent.username} • ${currentStudent.userRole} • ID: ${currentStudent.studentId}',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -121,7 +125,7 @@ class ProfilePage extends StatelessWidget {
             ),
             const SizedBox(height: 8),
 
-            // Information & Settings Glass Card
+            // Information & Settings
             Card(
               elevation: 0,
               color: dark ? const Color(0xB3141620) : Colors.white.withValues(alpha: 0.85),
@@ -245,15 +249,14 @@ class ProfilePage extends StatelessWidget {
                 ),
                 trailing: const Icon(Icons.chevron_right, color: kGoogleRed),
                 onTap: () {
+                  DistressSyncService.resetUserFeedbackForSession();
+                  unawaited(PushNotificationService.unregisterCurrentDevice());
                   FirebaseEmailAuthService.signOut();
-                  Navigator.of(context).pushAndRemoveUntil(
-                    PageRouteBuilder(
-                      pageBuilder: (_, _, _) => const AuthSplashScreen(skipSplash: true),
-                      transitionsBuilder: (_, anim, _, child) =>
-                          FadeTransition(opacity: anim, child: child),
-                      transitionDuration: const Duration(milliseconds: 300),
-                    ),
-                    (route) => false,
+                  navigateWithPseudoLoading(
+                    context,
+                    destination: const AuthSplashScreen(skipSplash: true),
+                    message: 'Signing out...',
+                    clearStack: true,
                   );
                 },
               ),
