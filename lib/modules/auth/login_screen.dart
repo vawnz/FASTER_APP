@@ -819,7 +819,7 @@ class _AuthSplashScreenState extends State<AuthSplashScreen>
                                   // Student ID or Username
                                   _buildTextField(
                                     controller: _loginIdentifierController,
-                                    hintText: 'Enter Student ID or Username',
+                                    hintText: 'Enter your ID, Username or Email.',
                                     prefixIcon: const Icon(Icons.person_outline, color: Color(0xFFDF0D18), size: 20),
                                     keyboardType: TextInputType.text,
                                     errorText: _loginIdentifierError,
